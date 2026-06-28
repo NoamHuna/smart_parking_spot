@@ -1,0 +1,17 @@
+# ---- build output (any level) ----
+build/
+managed_components/      # re-downloaded from dependencies.lock on build
+sdkconfig.old
+
+# ---- editor / IDE ----
+.vscode/
+.cache/
+
+# ---- Python server ----
+venv/
+server/snapshots/        # captured photos / verdict log
+**/__pycache__/
+*.pyc
+
+# ---- secrets / local ----
+.env

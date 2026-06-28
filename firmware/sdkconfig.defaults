@@ -1,0 +1,7 @@
+CONFIG_IDF_TARGET="esp32"
+# ESP32-CAM: 4 MB flash + PSRAM (needed for camera frame buffers)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+CONFIG_SPIRAM=y
+# bigger app partition for camera + wifi
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
