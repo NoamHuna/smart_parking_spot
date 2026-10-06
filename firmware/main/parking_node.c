@@ -1,20 +1,23 @@
 /*
- * Parking node — ESP32-CAM, increment 1: WiFi + HTTP server.
- * Everything lives on the ESP32-CAM (camera + later the ToF sensor).
+ * Parking node — ESP32-CAM: camera + ToF distance sensor + WiFi + HTTP server.
  *
- * Endpoints the Mac/Flask server will call over home WiFi:
- *    GET /snapshot  -> a fresh JPEG from the camera        (real now)
- *    GET /state     -> "FREE" / "OCCUPIED"                 (STUB now; real ToF next increment)
+ * Endpoints the Raspberry Pi / server calls over home WiFi:
+ *    GET /snapshot  -> a fresh JPEG from the camera
+ *    GET /state     -> "FREE" / "OCCUPIED" / "UNKNOWN"   (live, from the ToF)
  *
- * Bring-up order on purpose: camera already works (Stage 1), sensor already
- * works (Phase 2). The UNPROVEN part is WiFi+HTTP, so we prove that first with
- * a stubbed state, then wire the ToF on GPIO13/14 (camera owns 21/22/23).
+ * WiFi credentials live in wifi_secrets.h (git-ignored). On a fresh clone:
+ * copy wifi_secrets.h.example -> wifi_secrets.h and fill in your network.
  *
- * >>> FILL IN WIFI_SSID / WIFI_PASS below before flashing. <<<
+ * I2C note (untested on the combined board yet): the camera's SCCB bus is on
+ * GPIO26/27 (internal to the module); the ToF's I2C is on GPIO13/14 (the free
+ * lower-header pins — the camera owns 21/22/23). They don't share pins. If the
+ * two ever collide over an I2C *controller* on real hardware, move the ToF to
+ * I2C_NUM_1 in tof_init().
  */
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
@@ -25,11 +28,23 @@
 #include "nvs_flash.h"
 #include "esp_http_server.h"
 #include "esp_camera.h"
+#include "vl53l1x.h"
+#include "wifi_secrets.h"    /* defines WIFI_SSID / WIFI_PASS (git-ignored) */
 
 /* ---------------- CONFIG ---------------- */
-#define WIFI_SSID   "YOUR_WIFI_SSID"
-#define WIFI_PASS   "YOUR_WIFI_PASSWORD"
 #define WIFI_MAXRETRY 8
+
+/* ToF (VL53L1X) on the ESP32-CAM lower header. 100kHz = breadboard-safe. */
+#define TOF_SDA_GPIO   13
+#define TOF_SCL_GPIO   14
+#define TOF_BUS_HZ     100000
+
+/* Occupancy decision — hysteresis (two thresholds so sensor noise near the
+ * boundary can't make the state chatter). Occupied when closer than ENTER,
+ * free when farther than EXIT, hold the current state in the dead band. */
+#define OCC_ENTER_MM   900
+#define OCC_EXIT_MM    1100
+#define SAMPLE_MS      100          /* 10 Hz sensor loop */
 
 /* ESP32-CAM pin map */
 #define CAM_PWDN   32
@@ -51,6 +66,12 @@
 
 static const char *TAG = "park-node";
 
+/* Shared occupancy state: written by sensor_task, read by the HTTP handler.
+ * -1 = unknown (sensor not up), 0 = free, 1 = occupied. It's a single word, so
+ * a plain volatile is safe on the ESP32 (an aligned 32-bit read/write is
+ * atomic) — no mutex needed to protect one value. */
+static volatile int g_occupied = -1;
+
 /* ---------------- WiFi (station) ---------------- */
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_CONNECTED_BIT BIT0
@@ -60,12 +81,13 @@ static int s_retries = 0;
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        /* connect is kicked off manually after the diagnostic scan */
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *d = (wifi_event_sta_disconnected_t *)data;
         if (s_retries < WIFI_MAXRETRY) {
             esp_wifi_connect();
             s_retries++;
-            ESP_LOGW(TAG, "retry connect (%d)", s_retries);
+            ESP_LOGW(TAG, "retry connect (%d), reason=%d", s_retries, d->reason);
         } else {
             xEventGroupSetBits(s_wifi_events, WIFI_FAIL_BIT);
         }
@@ -76,6 +98,31 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_retries = 0;
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
     }
+}
+
+/* Diagnostic: list every access point the ESP can currently see. */
+static void wifi_scan_dump(void)
+{
+    wifi_scan_config_t scan = { .show_hidden = true };
+    ESP_LOGI(TAG, "scanning for networks...");
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK) {
+        ESP_LOGW(TAG, "scan failed");
+        return;
+    }
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    if (n == 0) {
+        ESP_LOGW(TAG, "scan saw 0 APs (antenna / range / power issue?)");
+        return;
+    }
+    wifi_ap_record_t *recs = calloc(n, sizeof(wifi_ap_record_t));
+    esp_wifi_scan_get_ap_records(&n, recs);
+    ESP_LOGI(TAG, "found %d AP(s):", n);
+    for (int i = 0; i < n; i++) {
+        ESP_LOGI(TAG, "   ch%2d  rssi %4d  \"%s\"",
+                 recs[i].primary, recs[i].rssi, (char *)recs[i].ssid);
+    }
+    free(recs);
 }
 
 static bool wifi_init_sta(void)
@@ -95,7 +142,13 @@ static bool wifi_init_sta(void)
     };
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wc));
+    /* Israel allows 2.4GHz channels 1-13; the default 'world' region only
+       scans 1-11, so an AP on ch 12/13 shows up as reason=201 NO_AP_FOUND. */
+    ESP_ERROR_CHECK(esp_wifi_set_country_code("IL", true));
     ESP_ERROR_CHECK(esp_wifi_start());
+
+    wifi_scan_dump();        /* show what's actually on the air */
+    esp_wifi_connect();      /* now try to join WIFI_SSID */
 
     /* block until connected or given up */
     EventBits_t bits = xEventGroupWaitBits(s_wifi_events,
@@ -123,6 +176,55 @@ static bool camera_init(void)
     return true;
 }
 
+/* ---------------- ToF distance sensor (VL53L1X) ---------------- */
+static vl53l1x_i2c_handle_t    g_i2c;
+static vl53l1x_handle_t        g_sensor;
+static vl53l1x_device_handle_t g_dev;
+
+static bool tof_init(void)
+{
+    /* The *_INIT constants are const objects, so we copy them into our globals
+       at runtime (can't use them as static initializers in C), then override. */
+    g_i2c = VL53L1X_I2C_INIT;
+    g_i2c.i2c_port = I2C_NUM_0;
+    g_i2c.sda_gpio = TOF_SDA_GPIO;
+    g_i2c.scl_gpio = TOF_SCL_GPIO;
+
+    g_sensor = VL53L1X_INIT;
+    g_sensor.i2c_handle = &g_i2c;
+    if (!vl53l1x_init(&g_sensor)) { ESP_LOGE(TAG, "ToF i2c init failed"); return false; }
+
+    g_dev = VL53L1X_DEVICE_INIT;
+    g_dev.vl53l1x_handle = &g_sensor;
+    g_dev.i2c_address    = VL53L1X_DEFAULT_I2C_ADDRESS;   /* 0x29 */
+    g_dev.scl_speed_hz   = TOF_BUS_HZ;
+    if (!vl53l1x_add_device(&g_dev)) { ESP_LOGE(TAG, "ToF add device failed"); return false; }
+
+    ESP_LOGI(TAG, "ToF ready (SDA=%d SCL=%d @ %d Hz)", TOF_SDA_GPIO, TOF_SCL_GPIO, TOF_BUS_HZ);
+    return true;
+}
+
+/* The detector loop: read distance, decide occupied/free with hysteresis,
+ * publish the result into g_occupied for the HTTP handler to serve. */
+static void sensor_task(void *arg)
+{
+    bool occ = false;
+    for (;;) {
+        uint16_t mm = vl53l1x_get_mm(&g_dev);   /* read+clear; sole bus user -> no lock */
+
+        /* mm == 0 means "no valid target" -> nothing parked -> FREE. */
+        if (!occ && mm > 0 && mm < OCC_ENTER_MM) {
+            occ = true;                          /* crossed the near threshold */
+        } else if (occ && (mm == 0 || mm > OCC_EXIT_MM)) {
+            occ = false;                         /* crossed the far threshold  */
+        }
+        /* else: inside the dead band -> hold current state (the hysteresis) */
+
+        g_occupied = occ ? 1 : 0;
+        vTaskDelay(pdMS_TO_TICKS(SAMPLE_MS));
+    }
+}
+
 /* ---------------- HTTP handlers ---------------- */
 static esp_err_t snapshot_handler(httpd_req_t *req)
 {
@@ -140,8 +242,9 @@ static esp_err_t snapshot_handler(httpd_req_t *req)
 
 static esp_err_t state_handler(httpd_req_t *req)
 {
-    /* STUB: real value comes from the ToF task next increment */
-    const char *state = "FREE";
+    const char *state = (g_occupied == 1) ? "OCCUPIED"
+                      : (g_occupied == 0) ? "FREE"
+                                          : "UNKNOWN";   /* sensor not up yet */
     httpd_resp_set_type(req, "text/plain");
     return httpd_resp_send(req, state, HTTPD_RESP_USE_STRLEN);
 }
@@ -173,7 +276,17 @@ void app_main(void)
     ESP_ERROR_CHECK(ret);
 
     if (!camera_init()) return;
-    if (!wifi_init_sta()) { ESP_LOGE(TAG, "WiFi failed; check SSID/PASS"); return; }
+
+    /* If the ToF fails to come up we keep going — the camera + HTTP are still
+       useful, and /state simply reports UNKNOWN until the sensor is fixed. */
+    bool tof_ok = tof_init();
+    if (!tof_ok) ESP_LOGW(TAG, "no ToF; /state will report UNKNOWN");
+
+    if (!wifi_init_sta()) { ESP_LOGE(TAG, "WiFi failed; check wifi_secrets.h"); return; }
     start_webserver();
+
+    if (tof_ok) {
+        xTaskCreatePinnedToCore(sensor_task, "sensor", 4096, NULL, 6, NULL, 1);
+    }
     ESP_LOGI(TAG, "ready");
 }

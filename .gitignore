@@ -1,17 +1,22 @@
 # ---- build output (any level) ----
 build/
-managed_components/      # re-downloaded from dependencies.lock on build
+# managed_components are re-downloaded from dependencies.lock on build
+managed_components/
 sdkconfig.old
 
 # ---- editor / IDE ----
 .vscode/
 .cache/
+.DS_Store
 
 # ---- Python server ----
 venv/
-server/snapshots/        # captured photos / verdict log
+# captured photos / verdict log
+server/snapshots/
 **/__pycache__/
 *.pyc
 
 # ---- secrets / local ----
 .env
+# real WiFi creds: copy wifi_secrets.h.example -> wifi_secrets.h
+wifi_secrets.h
