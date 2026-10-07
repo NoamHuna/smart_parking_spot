@@ -1,0 +1,31 @@
+# systemd service to run the parking Telegram bot on a Raspberry Pi,
+# starting on boot and restarting itself if it ever crashes.
+#
+# Install:
+#   sudo cp deploy/parking-bot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now parking-bot
+#   journalctl -u parking-bot -f      # follow the logs
+#
+# EDIT the three lines marked below to match your Pi's username and the path
+# where you cloned the repo.
+
+[Unit]
+Description=Smart Parking Spot - Telegram bot
+# don't start until the network is actually up (the bot needs WiFi + internet)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# --- EDIT THESE THREE to match your Pi ---
+User=pi
+WorkingDirectory=/home/pi/smart_parking_spot/server
+ExecStart=/home/pi/smart_parking_spot/server/venv/bin/python bot.py
+# -----------------------------------------
+# if the bot exits (crash, dropped WiFi, Telegram hiccup), restart it after 5s
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

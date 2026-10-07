@@ -1,48 +1,102 @@
 # Smart Parking Spot
 
-Know whether a parking spot is free before you get home. A **VL53L1X distance
-sensor** on an **ESP32-CAM** holds the live occupied/free state locally; a
-**Flask server** on a Mac can ask the node for its state *and* a fresh photo,
-classify the photo with Claude vision, and reconcile the two — escalating to a
-human (you) only when the sensor and the camera disagree.
+Know whether a parking spot is free before you get home.
+
+A **VL53L1X distance sensor** on an **ESP32-CAM** watches the spot and holds the
+live occupied/free state locally. A small **server** (a Raspberry Pi) runs a
+**Telegram bot**: you tap a button, the server asks the node for its state *and*
+a fresh photo, has **Claude vision** judge the photo, and reconciles the two —
+only pinging you to decide when the sensor and the camera disagree.
+
+## How it works
+
+Two machines, one tiny HTTP contract:
+
+```
+  You (phone)
+     │  Telegram
+     ▼
+ ┌──────────────┐   HTTP over home WiFi   ┌───────────────────┐
+ │  Raspberry Pi│ ──── GET /state ──────► │   ESP32-CAM node  │
+ │  Telegram bot│ ──── GET /snapshot ───► │   camera + ToF    │
+ │  + Claude    │ ◄─── state + JPEG ───── │   by the spot     │
+ └──────────────┘                         └───────────────────┘
+```
+
+**When you tap "Is it free?":**
+1. The bot asks the node `/state` (the ToF's live reading).
+2. It grabs a fresh photo from `/snapshot`.
+3. Claude classifies the photo (car / no car).
+4. **Agree** → the bot replies `FREE ✅` / `OCCUPIED 🚗`.
+   **Disagree** → it sends you the photo with **[Free] [Occupied]** buttons and
+   logs your tap (saved as training data).
+
+The real-time detection runs **locally on the ESP32** (no network needed); the
+Pi/Claude layer is only consulted on demand.
 
 ## Layout
 
 ```
 firmware/   ESP-IDF project for the ESP32-CAM node (camera + ToF + WiFi + HTTP)
-server/     Flask "brain": queries the node, runs vision, arbitrates
+server/     the "brain": Telegram bot + check logic + Claude vision
+deploy/     Raspberry Pi systemd service (auto-start on boot)
 ```
 
 ## Node HTTP API (served over home WiFi)
 
-| Endpoint        | Returns                                   |
-| --------------- | ----------------------------------------- |
-| `GET /snapshot` | a fresh JPEG from the camera              |
-| `GET /state`    | `FREE` / `OCCUPIED` (ToF; currently stub) |
+| Endpoint        | Returns                                        |
+| --------------- | ---------------------------------------------- |
+| `GET /snapshot` | a fresh JPEG from the camera                   |
+| `GET /state`    | `FREE` / `OCCUPIED` / `UNKNOWN` (live, ToF)     |
 
 ## Status
 
-- [x] Node: WiFi + HTTP, real `/snapshot`, stubbed `/state`
-- [x] Server: `/check` orchestration + vision + arbitration (curl-triggered)
-- [ ] Wire the ToF sensor → real `/state`
-- [ ] Telegram bot → push the photo on disagreement
+- [x] Node firmware: camera `/snapshot`, WiFi, HTTP server — **compiles**
+- [x] Node firmware: real `/state` from the VL53L1X (ToF task + hysteresis) — **compiles**
+- [x] Server: check logic (node → Claude → arbitrate) + verdict logging
+- [x] Telegram bot: owner-only, persistent button, both flows — **verified end-to-end (sans node)**
+- [x] Secrets externalized (`wifi_secrets.h`, `.env`); Raspberry Pi systemd service
+- [ ] **Hardware bring-up** (flash node, verify WiFi, wire ToF, confirm camera+ToF coexist)
+- [ ] Run the full loop against the live node
 
-## Build & run
+## Setup
 
-**Firmware** (fill WiFi creds in `firmware/main/parking_node.c` first):
+### Firmware (ESP32-CAM)
+
 ```bash
-source ~/.espressif/tools/activate_idf_v6.0.1.sh
-cd firmware
-idf.py -p /dev/tty.usbserial-10 flash monitor
-```
+# 1. WiFi credentials (git-ignored):
+cp firmware/main/wifi_secrets.h.example firmware/main/wifi_secrets.h
+#    edit wifi_secrets.h -> your 2.4GHz network
 
-**Server:**
+# 2. build + flash + monitor
+source ~/.espressif/tools/activate_idf_v6.0.1.sh
+idf.py -C firmware -p /dev/tty.usbserial-10 flash monitor
+```
+Wiring: ToF on **GPIO13 (SDA) / GPIO14 (SCL)** (the camera owns 21/22/23).
+
+### Server (Mac for dev, Raspberry Pi for the real thing)
+
 ```bash
 cd server
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-export ANTHROPIC_API_KEY=sk-ant-...
-export ESP_BASE_URL=http://<node-ip>
-python app.py
-# then:  curl localhost:5000/check
+
+cp .env.example .env          # then edit .env with your real values:
+#   ANTHROPIC_API_KEY, ESP_BASE_URL (the node's IP),
+#   TELEGRAM_BOT_TOKEN (@BotFather), TELEGRAM_CHAT_ID (@userinfobot)
+
+python bot.py                 # the Telegram bot (the real interface)
+# or, for HTTP debugging without a phone:
+python app.py                 # then: curl localhost:5000/check
 ```
+
+## Run on a Raspberry Pi (auto-start on boot)
+
+See `deploy/parking-bot.service`. In short:
+```bash
+sudo cp deploy/parking-bot.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now parking-bot
+journalctl -u parking-bot -f        # watch its logs
+```
+(Adjust `User=` and the paths in the service file to match your Pi.)
