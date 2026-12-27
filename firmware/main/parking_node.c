@@ -22,6 +22,7 @@
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -32,7 +33,10 @@
 #include "wifi_secrets.h"    /* defines WIFI_SSID / WIFI_PASS (git-ignored) */
 
 /* ---------------- CONFIG ---------------- */
-#define WIFI_MAXRETRY 8
+/* Reconnect delay doubles from MIN up to MAX, and never gives up: the node is
+ * unattended, so it has to survive a router reboot on its own. */
+#define WIFI_RETRY_MIN_MS  500
+#define WIFI_RETRY_MAX_MS  30000
 
 /* ToF (VL53L1X) on the ESP32-CAM lower header. 100kHz = breadboard-safe. */
 #define TOF_SDA_GPIO   13
@@ -75,8 +79,13 @@ static volatile int g_occupied = -1;
 /* ---------------- WiFi (station) ---------------- */
 static EventGroupHandle_t s_wifi_events;
 #define WIFI_CONNECTED_BIT BIT0
-#define WIFI_FAIL_BIT      BIT1
-static int s_retries = 0;
+static esp_timer_handle_t s_reconnect_timer;
+static uint32_t s_retry_ms = WIFI_RETRY_MIN_MS;
+
+static void wifi_reconnect_cb(void *arg)
+{
+    esp_wifi_connect();
+}
 
 static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -84,18 +93,15 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         /* connect is kicked off manually after the diagnostic scan */
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         wifi_event_sta_disconnected_t *d = (wifi_event_sta_disconnected_t *)data;
-        if (s_retries < WIFI_MAXRETRY) {
-            esp_wifi_connect();
-            s_retries++;
-            ESP_LOGW(TAG, "retry connect (%d), reason=%d", s_retries, d->reason);
-        } else {
-            xEventGroupSetBits(s_wifi_events, WIFI_FAIL_BIT);
-        }
+        ESP_LOGW(TAG, "WiFi down, reason=%d; retry in %u ms", d->reason, (unsigned)s_retry_ms);
+        /* a timer, not a delay: this handler runs on the shared event loop */
+        esp_timer_start_once(s_reconnect_timer, (uint64_t)s_retry_ms * 1000);
+        s_retry_ms = (s_retry_ms * 2 > WIFI_RETRY_MAX_MS) ? WIFI_RETRY_MAX_MS : s_retry_ms * 2;
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
         ESP_LOGI(TAG, "got IP: " IPSTR "  -> http://" IPSTR "/snapshot",
                  IP2STR(&evt->ip_info.ip), IP2STR(&evt->ip_info.ip));
-        s_retries = 0;
+        s_retry_ms = WIFI_RETRY_MIN_MS;
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
     }
 }
@@ -125,9 +131,13 @@ static void wifi_scan_dump(void)
     free(recs);
 }
 
-static bool wifi_init_sta(void)
+static void wifi_init_sta(void)
 {
     s_wifi_events = xEventGroupCreate();
+    const esp_timer_create_args_t reconnect = {
+        .callback = wifi_reconnect_cb, .name = "wifi_reconnect",
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&reconnect, &s_reconnect_timer));
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_sta();
@@ -150,10 +160,8 @@ static bool wifi_init_sta(void)
     wifi_scan_dump();        /* show what's actually on the air */
     esp_wifi_connect();      /* now try to join WIFI_SSID */
 
-    /* block until connected or given up */
-    EventBits_t bits = xEventGroupWaitBits(s_wifi_events,
-            WIFI_CONNECTED_BIT | WIFI_FAIL_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
-    return (bits & WIFI_CONNECTED_BIT) != 0;
+    /* block until the first connection; the event handler keeps retrying */
+    xEventGroupWaitBits(s_wifi_events, WIFI_CONNECTED_BIT, pdFALSE, pdFALSE, portMAX_DELAY);
 }
 
 /* ---------------- Camera ---------------- */
@@ -228,7 +236,13 @@ static void sensor_task(void *arg)
 /* ---------------- HTTP handlers ---------------- */
 static esp_err_t snapshot_handler(httpd_req_t *req)
 {
+    /* The driver has one buffer and refills it right after the last request, so
+       the waiting frame can be hours old. Drop it and take a new one. */
     camera_fb_t *fb = esp_camera_fb_get();
+    if (fb) {
+        esp_camera_fb_return(fb);
+        fb = esp_camera_fb_get();
+    }
     if (!fb) {
         httpd_resp_send_500(req);
         return ESP_FAIL;
@@ -282,7 +296,7 @@ void app_main(void)
     bool tof_ok = tof_init();
     if (!tof_ok) ESP_LOGW(TAG, "no ToF; /state will report UNKNOWN");
 
-    if (!wifi_init_sta()) { ESP_LOGE(TAG, "WiFi failed; check wifi_secrets.h"); return; }
+    wifi_init_sta();
     start_webserver();
 
     if (tof_ok) {

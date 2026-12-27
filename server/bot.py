@@ -22,9 +22,9 @@ from telegram import (Update, ReplyKeyboardMarkup, KeyboardButton,
 from telegram.ext import (Application, CommandHandler, MessageHandler,
                           CallbackQueryHandler, TypeHandler, filters, ContextTypes)
 
-import check_core
-
 load_dotenv(os.path.join(os.path.dirname(__file__), ".env"))
+import check_core          # imported after load_dotenv so it sees the env
+
 logging.basicConfig(level=logging.INFO)
 # httpx logs each request URL at INFO — and the URL contains the bot token.
 # Quiet it so the token never lands in logs.

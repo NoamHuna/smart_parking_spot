@@ -12,6 +12,7 @@ Config comes from environment variables (loaded from a .env file by the callers)
 """
 
 import base64
+import logging
 import os
 import time
 
@@ -54,7 +55,7 @@ def get_snapshot() -> bytes:
 def classify_image(jpeg: bytes) -> str:
     """Ask Claude: is a car in the spot? -> FREE / OCCUPIED / UNKNOWN."""
     b64 = base64.standard_b64encode(jpeg).decode("utf-8")
-    resp = _claude.messages.create(
+    resp = _client().messages.create(
         model=VISION_MODEL,
         max_tokens=50,
         messages=[{
@@ -91,7 +92,13 @@ def run_check() -> dict:
     except requests.RequestException as e:
         return {"ok": False, "error": f"could not reach the node: {e}"}
 
-    camera = classify_image(jpeg)
+    # A failed vision call must not sink the whole check: report the camera as
+    # UNKNOWN, so the verdict is DISPUTED and the human gets the photo.
+    try:
+        camera = classify_image(jpeg)
+    except Exception:
+        logging.exception("vision call failed")
+        camera = "UNKNOWN"
 
     # keep every photo + both verdicts (future training data)
     stamp = time.strftime("%Y%m%d-%H%M%S")
