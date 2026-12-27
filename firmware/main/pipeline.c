@@ -6,20 +6,25 @@
 #include "freertos/semphr.h"
 #include "esp_camera.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 
 /* 1: wake on a fixed schedule. 0: sleep CAPTURE_MS after the work, which drifts.
- * Flash both and compare period_us in /stats. */
-#define FIXED_RATE 1
+ * The real work is shorter than one 10 ms tick, so the drift only shows when
+ * EXTRA_WORK_MS adds some. Compare period_us in /stats. See firmware/EXPERIMENTS.md */
+#define FIXED_RATE     1
+#define EXTRA_WORK_MS  0
 
 static const char *TAG = "pipeline";
 
-/* Where the spots are in the 320x240 frame. Placeholders from a phone photo:
- * replace them with coordinates from a /snapshot taken by the board. */
+/* Where the spots are in the 320x240 frame, read off a /snapshot taken from the
+ * window on 2026-12-27. If the board moves, take a new one and update these. */
 static const spot_roi_t ROI[NUM_SPOTS] = {
-    { .x0 =  55, .y0 = 73, .x1 = 137, .y1 = 110 },
-    { .x0 = 151, .y0 = 73, .x1 = 242, .y1 = 110 },
+    { .x0 =   0, .y0 = 104, .x1 =  26, .y1 = 156 },   /* 1: left edge, only the end of the car shows */
+    { .x0 =  30, .y0 = 100, .x1 = 142, .y1 = 158 },   /* 2 */
+    { .x0 = 153, .y0 =  98, .x1 = 267, .y1 = 158 },   /* 3 */
+    { .x0 = 270, .y0 = 102, .x1 = 320, .y1 = 134 },   /* 4: the bush hides the rest */
 };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
@@ -56,6 +61,10 @@ static void capture_task(void *arg)
             s_status.dropped++;
             xSemaphoreGive(s_lock);
         }
+
+#if EXTRA_WORK_MS
+        esp_rom_delay_us(EXTRA_WORK_MS * 1000);             /* busy, like real work */
+#endif
 
 #if FIXED_RATE
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(CAPTURE_MS));  /* counts from the last wake-up */

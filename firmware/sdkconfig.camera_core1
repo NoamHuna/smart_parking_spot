@@ -1,0 +1,2 @@
+# Experiment: run the camera driver task on core 1, away from WiFi on core 0
+CONFIG_CAMERA_CORE1=y

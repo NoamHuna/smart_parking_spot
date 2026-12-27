@@ -12,7 +12,7 @@
 
 #define FRAME_W          320
 #define FRAME_H          240
-#define NUM_SPOTS        2
+#define NUM_SPOTS        4
 #define CAPTURE_MS       1000
 #define RESULT_STALE_MS  5000    /* older than this: do not trust the result */
 
