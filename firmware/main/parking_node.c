@@ -6,6 +6,7 @@
  *    GET /stats     -> scores, timing and stack numbers, as JSON
  *
  * The detection itself lives in pipeline.c (tasks) and spot_detect.c (maths).
+ * bot.c answers the same question on Telegram, from outside the home network.
  *
  * WiFi credentials live in wifi_secrets.h (git-ignored). On a fresh clone:
  * copy wifi_secrets.h.example -> wifi_secrets.h and fill in your network.
@@ -29,6 +30,7 @@
 #include "esp_http_server.h"
 #include "esp_camera.h"
 #include "img_converters.h"
+#include "bot.h"
 #include "pipeline.h"
 #include "wifi_secrets.h"    /* defines WIFI_SSID / WIFI_PASS (git-ignored) */
 
@@ -318,5 +320,6 @@ void app_main(void)
 
     wifi_init_sta();        /* blocks until the first connection */
     start_webserver();
+    bot_start();            /* does nothing without a Telegram token */
     ESP_LOGI(TAG, "ready");
 }

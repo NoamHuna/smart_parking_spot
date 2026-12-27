@@ -44,6 +44,9 @@ capture_task --queue of frames--> detect_task --mutex--> HTTP server
 
 - `firmware/main/pipeline.c`: the two FreeRTOS tasks.
 - `firmware/main/spot_detect.c`: the edge score and the decision.
+- `firmware/main/bot.c`: answers on Telegram, straight from the board (needs
+  `TELEGRAM_*` in `wifi_secrets.h`). It uses the same bot as `server/bot.py`, so
+  run only one of the two.
 - `GET /stats`: scores, loop timing and free stack, as JSON.
 
 The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
