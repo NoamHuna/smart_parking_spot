@@ -36,7 +36,7 @@ static void compose_answer(char *out, size_t size)
         const char *state = st.spot[i].state == SPOT_FREE     ? "free"
                           : st.spot[i].state == SPOT_OCCUPIED ? "taken"
                                                               : "not sure";
-        bool likely = st.spot[i].state != SPOT_UNKNOWN && !pipeline_is_sure(&st, i);
+        bool likely = st.spot[i].state != SPOT_UNKNOWN && !spot_is_sure(&st.spot[i], st.mode);
         n += snprintf(out + n, size - n, "%sSpot %d: %s%s",
                       i ? "\n" : "", i + 1, likely ? "probably " : "", state);
     }

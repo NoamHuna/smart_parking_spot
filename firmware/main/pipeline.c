@@ -25,11 +25,8 @@ static const spot_roi_t ROI[NUM_SPOTS] = {
     { .x0 =   0, .y0 = 136, .x1 =  38, .y1 = 180 },   /* 1: left edge, only the end of the car shows */
     { .x0 =  48, .y0 = 130, .x1 = 150, .y1 = 180 },   /* 2 */
     { .x0 = 172, .y0 = 126, .x1 = 262, .y1 = 178 },   /* 3 */
-    { .x0 = 300, .y0 = 138, .x1 = 320, .y1 = 170 },   /* 4: weak, only a corner of the car shows */
+    { .x0 = 300, .y0 = 138, .x1 = 320, .y1 = 170 },   /* 4: right edge, only the nose of the car shows */
 };
-
-/* Too little of the car is in view here to be sure, whatever the score says. */
-static const bool HARD_TO_SEE[NUM_SPOTS] = { [3] = true };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
 static SemaphoreHandle_t s_lock;      /* protects s_status */
@@ -156,11 +153,6 @@ bool pipeline_is_fresh(const pipeline_status_t *s)
 {
     int64_t age_us = esp_timer_get_time() - s->updated_us;
     return s->updated_us != 0 && age_us <= RESULT_STALE_MS * 1000LL;
-}
-
-bool pipeline_is_sure(const pipeline_status_t *s, int i)
-{
-    return !HARD_TO_SEE[i] && spot_is_sure(&s->spot[i], s->mode);
 }
 
 spot_state_t pipeline_overall(const pipeline_status_t *s)
