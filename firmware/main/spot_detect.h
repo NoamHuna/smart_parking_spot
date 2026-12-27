@@ -8,6 +8,9 @@
  * Idea: empty asphalt is smooth, a car is full of edges. The score is the mean
  * brightness difference between neighbouring pixels. Known weakness: hard
  * shadows on empty asphalt also make edges.
+ *
+ * Darkness breaks the idea: every difference shrinks with the light, so a parked
+ * car starts to look like smooth asphalt. Below DARK_BELOW the answer is UNKNOWN.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -32,6 +35,12 @@ typedef struct {
 #define SPOT_FREE_MAX      220
 #define SPOT_STREAK        3      /* samples in a row before the state changes */
 
+/* Mean brightness of the whole frame, 0-255. The daytime photos are at 125. The
+ * weakest parked car (332) would fall to SPOT_FREE_MAX at about 125 * 220/332 = 83.
+ * Calculated, not measured: check it against night pictures. */
+#define DARK_BELOW         85
+
+uint8_t  frame_light(const uint8_t *gray, uint32_t len);
 uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi);
-void     spot_update(spot_t *spot, uint16_t score);
+void     spot_update(spot_t *spot, uint16_t score, bool dark);
 const char *spot_state_name(spot_state_t s);

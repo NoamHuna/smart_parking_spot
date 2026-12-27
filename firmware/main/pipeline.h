@@ -19,6 +19,8 @@
 /* Everything the HTTP side may read. Always copied as a whole. */
 typedef struct {
     spot_t   spot[NUM_SPOTS];
+    uint8_t  light;              /* mean brightness of the last frame, 0-255 */
+    bool     dark;               /* too dark to decide */
     int64_t  updated_us;         /* esp_timer time of the last result, 0 = never */
     timing_t period;             /* time between two capture_task wake-ups */
     timing_t work;               /* time detect_task spends on one frame */

@@ -20,7 +20,7 @@ static void check(const char *what, long got, long want)
 
 static void feed(spot_t *s, uint16_t score, int times)
 {
-    while (times--) spot_update(s, score);
+    while (times--) spot_update(s, score, false);
 }
 
 int main(void)
@@ -56,6 +56,18 @@ int main(void)
     check("free after a full streak", s.state, SPOT_FREE);
     feed(&s, 300, 1);
     check("a passing car does not flip it", s.state, SPOT_FREE);
+
+    for (int i = 0; i < SPOT_STREAK - 1; i++) spot_update(&s, 20, true);
+    check("a short dark moment changes nothing", s.state, SPOT_FREE);
+    spot_update(&s, 20, true);
+    check("dark: unknown, not free", s.state, SPOT_UNKNOWN);
+    for (int i = 0; i < 10; i++) spot_update(&s, 300, true);
+    check("dark: noise is not a car", s.state, SPOT_UNKNOWN);
+    feed(&s, 300, SPOT_STREAK);
+    check("decides again when the light is back", s.state, SPOT_OCCUPIED);
+
+    memset(img, 90, sizeof img);
+    check("brightness of a flat frame", frame_light(img, sizeof img), 90);
 
     puts(failed ? "\nSOME CHECKS FAILED" : "\nall good");
     return failed;

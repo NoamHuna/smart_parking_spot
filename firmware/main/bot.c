@@ -35,7 +35,7 @@ static void compose_answer(char *out, size_t size)
         snprintf(out, size, "All spots are taken");
         break;
     default:                                /* SPOT_UNKNOWN */
-        snprintf(out, size, "I don't know right now");
+        snprintf(out, size, st.dark ? "Too dark to tell" : "I don't know right now");
         break;
     }
 }

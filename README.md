@@ -47,7 +47,9 @@ capture_task --queue of frames--> detect_task --mutex--> HTTP server
 - `firmware/main/bot.c`: answers on Telegram, straight from the board (needs
   `TELEGRAM_*` in `wifi_secrets.h`). It uses the same bot as `server/bot.py`, so
   run only one of the two.
-- `GET /stats`: scores, loop timing and free stack, as JSON.
+- In the dark (`DARK_BELOW` in `spot_detect.h`) the answer is `UNKNOWN`, because a
+  dark car scores like empty road.
+- `GET /stats`: scores, brightness, loop timing and free stack, as JSON.
 
 The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
 come from `/snapshot` pictures taken from the window. The coordinates fit that camera

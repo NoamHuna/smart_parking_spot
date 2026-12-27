@@ -91,8 +91,10 @@ static void detect_task(void *arg)
         }
         int64_t start_us = esp_timer_get_time();
 
+        uint8_t light = frame_light(fb->buf, fb->len);
+        bool dark = light < DARK_BELOW;
         for (int i = 0; i < NUM_SPOTS; i++) {
-            spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i]));
+            spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i]), dark);
         }
         esp_camera_fb_return(fb);     /* pixels no longer needed */
 
@@ -100,6 +102,8 @@ static void detect_task(void *arg)
         /* publish: only a short copy happens under the lock */
         xSemaphoreTake(s_lock, portMAX_DELAY);
         memcpy(s_status.spot, spot, sizeof spot);
+        s_status.light = light;
+        s_status.dark = dark;
         s_status.updated_us = esp_timer_get_time();
         timing_add(&s_status.work, work_us);
         s_status.detect_stack_free = uxTaskGetStackHighWaterMark(NULL);

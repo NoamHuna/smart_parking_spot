@@ -259,12 +259,12 @@ static esp_err_t stats_handler(httpd_req_t *req)
 
     char buf[768];
     int n = snprintf(buf, sizeof buf,
-        "{\"age_ms\":%lld,\"dropped\":%u,\n"
+        "{\"age_ms\":%lld,\"dropped\":%u,\"light\":%u,\"dark\":%s,\n"
         " \"period_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
         " \"work_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
         " \"stack_free\":{\"capture\":%u,\"detect\":%u},\n \"spots\":[",
         st.updated_us ? (long long)((esp_timer_get_time() - st.updated_us) / 1000) : -1LL,
-        (unsigned)st.dropped,
+        (unsigned)st.dropped, (unsigned)st.light, st.dark ? "true" : "false",
         (unsigned)st.period.n, (long long)st.period.min_us,
         (long long)timing_mean(&st.period), (long long)st.period.max_us,
         (unsigned)st.work.n, (long long)st.work.min_us,
