@@ -21,8 +21,10 @@ static const char *TAG = "pipeline";
 /* Where the spots are in the 320x240 frame, read off a /snapshot taken from the
  * window on 2026-12-27. If the board moves, take a new one and update these. */
 static const spot_roi_t ROI[NUM_SPOTS] = {
-    { .x0 =  16, .y0 = 112, .x1 = 128, .y1 = 170 },   /* left */
-    { .x0 = 140, .y0 = 106, .x1 = 252, .y1 = 164 },   /* right */
+    { .x0 =   0, .y0 = 104, .x1 =  26, .y1 = 156 },   /* 1: left edge, only the end of the car shows */
+    { .x0 =  30, .y0 = 100, .x1 = 142, .y1 = 158 },   /* 2 */
+    { .x0 = 153, .y0 =  98, .x1 = 267, .y1 = 158 },   /* 3 */
+    { .x0 = 270, .y0 = 102, .x1 = 320, .y1 = 134 },   /* 4: the bush hides the rest */
 };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */

@@ -47,8 +47,8 @@ capture_task --queue of frames--> detect_task --mutex--> HTTP server
 - `GET /stats`: scores, loop timing and free stack, as JSON.
 
 The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
-come from one `/snapshot` taken from the window. They fit that camera position only,
-and no empty spot has been measured yet. The maths can be tested on a laptop:
+come from `/snapshot` pictures taken from the window. The coordinates fit that camera
+position only. The maths can be tested on a laptop:
 
 ```bash
 cd firmware

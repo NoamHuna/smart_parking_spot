@@ -25,9 +25,10 @@ typedef struct {
 } spot_t;
 
 /* Scores are in tenths: 150 means a mean difference of 15.0.
- * From one board photo: parked cars scored 321 and 422, the road next to them
- * 110 to 211 (tree shadows are the high end). No empty spot measured yet. */
-#define SPOT_OCCUPIED_MIN  270
+ * From two board photos: parked cars scored 321 to 422, an empty spot 56, bare
+ * road 55 to 211 (tree shadows are the high end). A spot-4-sized piece of a dark
+ * car can be as low as 263, hence 250. */
+#define SPOT_OCCUPIED_MIN  250
 #define SPOT_FREE_MAX      220
 #define SPOT_STREAK        3      /* samples in a row before the state changes */
 
