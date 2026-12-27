@@ -9,10 +9,10 @@
  * brightness difference between neighbouring pixels. Known weakness: hard
  * shadows on empty asphalt also make edges.
  *
- * Darkness breaks the idea: every difference shrinks with the light, so a parked
- * car starts to look like smooth asphalt. Below DARK_BELOW the answer is UNKNOWN.
+ * At night every difference shrinks with the light, so a parked car starts to
+ * look like smooth asphalt. The night score is therefore relative: the same
+ * difference, divided by the brightness of the spot itself.
  */
-#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum { SPOT_UNKNOWN = 0, SPOT_FREE, SPOT_OCCUPIED } spot_state_t;
@@ -27,7 +27,7 @@ typedef struct {
     uint16_t     score;       /* latest score, for tuning */
 } spot_t;
 
-/* Scores are in tenths: 150 means a mean difference of 15.0.
+/* Day scores are in tenths: 150 means a mean difference of 15.0.
  * From two board photos: parked cars scored 321 to 422, an empty spot 56, bare
  * road 55 to 211 (tree shadows are the high end). A spot-4-sized piece of a dark
  * car can be as low as 263, hence 250. */
@@ -35,12 +35,23 @@ typedef struct {
 #define SPOT_FREE_MAX      220
 #define SPOT_STREAK        3      /* samples in a row before the state changes */
 
-/* Mean brightness of the whole frame, 0-255. The daytime photos are at 125. The
- * weakest parked car (332) would fall to SPOT_FREE_MAX at about 125 * 220/332 = 83.
- * Calculated, not measured: check it against night pictures. */
-#define DARK_BELOW         85
+/* Night scores are in thousandths of the spot's own brightness. From one night
+ * photo: parked cars 399 to 484, bare road 75 to 127. No empty spot was measured
+ * at night yet. */
+#define NIGHT_OCCUPIED_MIN  200
+#define NIGHT_FREE_MAX      150
+
+/* Which rule to use, from the mean brightness of the whole frame (0-255). It is
+ * 125 in the day photos and 37 in the night one. At 85 the weakest parked car
+ * does not read as free yet by the day rule. Below 15 (a guess) the numbers are mostly noise. */
+#define NIGHT_BELOW   85
+#define BLIND_BELOW   15
+
+typedef enum { LIGHT_BLIND = 0, LIGHT_NIGHT, LIGHT_DAY } light_t;
 
 uint8_t  frame_light(const uint8_t *gray, uint32_t len);
-uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi);
-void     spot_update(spot_t *spot, uint16_t score, bool dark);
+light_t  light_mode(uint8_t light);
+uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode);
+void     spot_update(spot_t *spot, uint16_t score, light_t mode);
 const char *spot_state_name(spot_state_t s);
+const char *light_name(light_t m);

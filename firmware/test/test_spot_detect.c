@@ -20,7 +20,7 @@ static void check(const char *what, long got, long want)
 
 static void feed(spot_t *s, uint16_t score, int times)
 {
-    while (times--) spot_update(s, score, false);
+    while (times--) spot_update(s, score, LIGHT_DAY);
 }
 
 int main(void)
@@ -28,18 +28,18 @@ int main(void)
     const spot_roi_t roi = { 10, 10, 60, 40 }, all = { 0, 0, W, H };
 
     memset(img, 90, sizeof img);
-    check("flat asphalt scores 0", spot_score(img, W, roi), 0);
+    check("flat asphalt scores 0", spot_score(img, W, roi, LIGHT_DAY), 0);
 
     for (int i = 0; i < W * H; i++) img[i] = (i % W) * 2 % 256;
-    check("gentle ramp: 2.0 per pixel", spot_score(img, W, roi), 20);
+    check("gentle ramp: 2.0 per pixel", spot_score(img, W, roi, LIGHT_DAY), 20);
 
     for (int i = 0; i < W * H; i++) img[i] = ((i % W + i / W) & 1) ? 255 : 0;
-    check("checkerboard, full frame: no overflow", spot_score(img, W, all), 5100);
+    check("checkerboard, full frame: no overflow", spot_score(img, W, all, LIGHT_DAY), 5100);
 
     memset(img, 90, sizeof img);
     for (int y = 0; y < H; y++) { img[y * W + 60] = 255; img[y * W + 9] = 255; }
     for (int x = 0; x < W; x++) { img[40 * W + x] = 255; img[9 * W + x] = 255; }
-    check("pixels outside the ROI are ignored", spot_score(img, W, roi), 0);
+    check("pixels outside the ROI are ignored", spot_score(img, W, roi, LIGHT_DAY), 0);
 
     spot_t s = {0};
     feed(&s, 300, SPOT_STREAK - 1);
@@ -57,14 +57,28 @@ int main(void)
     feed(&s, 300, 1);
     check("a passing car does not flip it", s.state, SPOT_FREE);
 
-    for (int i = 0; i < SPOT_STREAK - 1; i++) spot_update(&s, 20, true);
+    for (int i = 0; i < SPOT_STREAK - 1; i++) spot_update(&s, 20, LIGHT_BLIND);
     check("a short dark moment changes nothing", s.state, SPOT_FREE);
-    spot_update(&s, 20, true);
-    check("dark: unknown, not free", s.state, SPOT_UNKNOWN);
-    for (int i = 0; i < 10; i++) spot_update(&s, 300, true);
-    check("dark: noise is not a car", s.state, SPOT_UNKNOWN);
-    feed(&s, 300, SPOT_STREAK);
-    check("decides again when the light is back", s.state, SPOT_OCCUPIED);
+    spot_update(&s, 20, LIGHT_BLIND);
+    check("too dark: unknown, not free", s.state, SPOT_UNKNOWN);
+    for (int i = 0; i < 10; i++) spot_update(&s, 300, LIGHT_BLIND);
+    check("too dark: noise is not a car", s.state, SPOT_UNKNOWN);
+
+    for (int i = 0; i < SPOT_STREAK; i++) spot_update(&s, 215, LIGHT_NIGHT);
+    check("215 at night is a car", s.state, SPOT_OCCUPIED);
+    feed(&s, 215, SPOT_STREAK);
+    check("215 by day is not", s.state, SPOT_FREE);
+
+    /* the same picture at a quarter of the light */
+    for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 200 : 80;
+    long bright = spot_score(img, W, roi, LIGHT_NIGHT);
+    for (int i = 0; i < W * H; i++) img[i] /= 4;
+    check("the night score ignores the light level", spot_score(img, W, roi, LIGHT_NIGHT), bright);
+    memset(img, 0, sizeof img);
+    check("a black picture does not divide by zero", spot_score(img, W, roi, LIGHT_NIGHT), 0);
+    check("light 14 is blind", light_mode(14), LIGHT_BLIND);
+    check("light 37 is night", light_mode(37), LIGHT_NIGHT);
+    check("light 125 is day", light_mode(125), LIGHT_DAY);
 
     memset(img, 90, sizeof img);
     check("brightness of a flat frame", frame_light(img, sizeof img), 90);

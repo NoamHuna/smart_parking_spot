@@ -92,9 +92,9 @@ static void detect_task(void *arg)
         int64_t start_us = esp_timer_get_time();
 
         uint8_t light = frame_light(fb->buf, fb->len);
-        bool dark = light < DARK_BELOW;
+        light_t mode = light_mode(light);
         for (int i = 0; i < NUM_SPOTS; i++) {
-            spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i]), dark);
+            spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i], mode), mode);
         }
         esp_camera_fb_return(fb);     /* pixels no longer needed */
 
@@ -103,7 +103,7 @@ static void detect_task(void *arg)
         xSemaphoreTake(s_lock, portMAX_DELAY);
         memcpy(s_status.spot, spot, sizeof spot);
         s_status.light = light;
-        s_status.dark = dark;
+        s_status.mode = mode;
         s_status.updated_us = esp_timer_get_time();
         timing_add(&s_status.work, work_us);
         s_status.detect_stack_free = uxTaskGetStackHighWaterMark(NULL);
@@ -133,6 +133,19 @@ void pipeline_get_status(pipeline_status_t *out)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *out = s_status;
     xSemaphoreGive(s_lock);
+}
+
+void pipeline_draw_spots(uint8_t *gray, uint16_t width)
+{
+    for (int i = 0; i < NUM_SPOTS; i++) {
+        const spot_roi_t r = ROI[i];
+        for (uint16_t x = r.x0; x < r.x1; x++) {
+            gray[r.y0 * width + x] = gray[(r.y1 - 1) * width + x] = 255;
+        }
+        for (uint16_t y = r.y0; y < r.y1; y++) {
+            gray[y * width + r.x0] = gray[y * width + r.x1 - 1] = 255;
+        }
+    }
 }
 
 spot_state_t pipeline_overall(const pipeline_status_t *s)
