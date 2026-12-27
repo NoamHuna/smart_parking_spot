@@ -28,6 +28,9 @@ static const spot_roi_t ROI[NUM_SPOTS] = {
     { .x0 = 300, .y0 = 138, .x1 = 320, .y1 = 170 },   /* 4: weak, only a corner of the car shows */
 };
 
+/* Too little of the car is in view here to be sure, whatever the score says. */
+static const bool HARD_TO_SEE[NUM_SPOTS] = { [3] = true };
+
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
 static SemaphoreHandle_t s_lock;      /* protects s_status */
 static pipeline_status_t s_status;
@@ -149,10 +152,20 @@ void pipeline_draw_spots(uint8_t *gray, uint16_t width)
     }
 }
 
-spot_state_t pipeline_overall(const pipeline_status_t *s)
+bool pipeline_is_fresh(const pipeline_status_t *s)
 {
     int64_t age_us = esp_timer_get_time() - s->updated_us;
-    if (s->updated_us == 0 || age_us > RESULT_STALE_MS * 1000LL) return SPOT_UNKNOWN;
+    return s->updated_us != 0 && age_us <= RESULT_STALE_MS * 1000LL;
+}
+
+bool pipeline_is_sure(const pipeline_status_t *s, int i)
+{
+    return !HARD_TO_SEE[i] && spot_is_sure(&s->spot[i], s->mode);
+}
+
+spot_state_t pipeline_overall(const pipeline_status_t *s)
+{
+    if (!pipeline_is_fresh(s)) return SPOT_UNKNOWN;
 
     bool all_occupied = true;
     for (int i = 0; i < NUM_SPOTS; i++) {

@@ -57,6 +57,18 @@ void spot_update(spot_t *spot, uint16_t score, light_t mode)
     }
 }
 
+bool spot_is_sure(const spot_t *spot, light_t mode)
+{
+    uint32_t occupied_min = mode == LIGHT_DAY ? SPOT_OCCUPIED_MIN : NIGHT_OCCUPIED_MIN;
+    uint32_t free_max     = mode == LIGHT_DAY ? SPOT_FREE_MAX     : NIGHT_FREE_MAX;
+    uint32_t score = spot->score;
+
+    if (mode == LIGHT_BLIND) return false;
+    if (spot->state == SPOT_OCCUPIED) return score * 100 >= occupied_min * (100 + SURE_MARGIN);
+    if (spot->state == SPOT_FREE)     return score * 100 <= free_max * (100 - SURE_MARGIN);
+    return false;
+}
+
 const char *spot_state_name(spot_state_t s)
 {
     return s == SPOT_FREE ? "FREE" : s == SPOT_OCCUPIED ? "OCCUPIED" : "UNKNOWN";

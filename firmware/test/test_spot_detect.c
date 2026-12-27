@@ -69,6 +69,17 @@ int main(void)
     feed(&s, 215, SPOT_STREAK);
     check("215 by day is not", s.state, SPOT_FREE);
 
+    s = (spot_t){ .state = SPOT_OCCUPIED, .score = 257 };
+    check("night 257 is surely taken", spot_is_sure(&s, LIGHT_NIGHT), 1);
+    check("day 257 is only probably taken", spot_is_sure(&s, LIGHT_DAY), 0);
+    s.score = 53;
+    check("taken, but now looks empty: not sure", spot_is_sure(&s, LIGHT_NIGHT), 0);
+    s.state = SPOT_FREE;
+    check("night 53 is surely free", spot_is_sure(&s, LIGHT_NIGHT), 1);
+    s.score = 211;
+    check("day 211 (tree shadows) is only probably free", spot_is_sure(&s, LIGHT_DAY), 0);
+    check("too dark is never sure", spot_is_sure(&s, LIGHT_BLIND), 0);
+
     /* the same picture at a quarter of the light */
     for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 200 : 80;
     long bright = spot_score(img, W, roi, LIGHT_NIGHT);
