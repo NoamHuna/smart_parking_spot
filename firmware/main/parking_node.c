@@ -1,18 +1,17 @@
 /*
- * Parking node — ESP32-CAM: camera + ToF distance sensor + WiFi + HTTP server.
+ * Parking node — ESP32-CAM: camera + on-board detection + WiFi + HTTP server.
  *
- * Endpoints the Raspberry Pi / server calls over home WiFi:
- *    GET /snapshot  -> a fresh JPEG from the camera
- *    GET /state     -> "FREE" / "OCCUPIED" / "UNKNOWN"   (live, from the ToF)
+ *    GET /snapshot  -> a JPEG of what the detector sees (320x240, gray)
+ *    GET /state     -> "FREE" / "OCCUPIED" / "UNKNOWN"
+ *    GET /stats     -> scores, timing and stack numbers, as JSON
+ *
+ * The detection itself lives in pipeline.c (tasks) and spot_detect.c (maths).
  *
  * WiFi credentials live in wifi_secrets.h (git-ignored). On a fresh clone:
  * copy wifi_secrets.h.example -> wifi_secrets.h and fill in your network.
  *
- * I2C note (untested on the combined board yet): the camera's SCCB bus is on
- * GPIO26/27 (internal to the module); the ToF's I2C is on GPIO13/14 (the free
- * lower-header pins — the camera owns 21/22/23). They don't share pins. If the
- * two ever collide over an I2C *controller* on real hardware, move the ToF to
- * I2C_NUM_1 in tof_init().
+ * The VL53L1X distance sensor cannot reach the street, so it is off by default.
+ * Set USE_TOF to 1 to try it on the desk: SDA=GPIO13, SCL=GPIO14.
  */
 
 #include <stdio.h>
@@ -29,10 +28,16 @@
 #include "nvs_flash.h"
 #include "esp_http_server.h"
 #include "esp_camera.h"
-#include "vl53l1x.h"
+#include "img_converters.h"
+#include "pipeline.h"
 #include "wifi_secrets.h"    /* defines WIFI_SSID / WIFI_PASS (git-ignored) */
 
 /* ---------------- CONFIG ---------------- */
+#define USE_TOF 0
+#if USE_TOF
+#include "vl53l1x.h"
+#endif
+
 /* Reconnect delay doubles from MIN up to MAX, and never gives up: the node is
  * unattended, so it has to survive a router reboot on its own. */
 #define WIFI_RETRY_MIN_MS  500
@@ -43,12 +48,7 @@
 #define TOF_SCL_GPIO   14
 #define TOF_BUS_HZ     100000
 
-/* Occupancy decision — hysteresis (two thresholds so sensor noise near the
- * boundary can't make the state chatter). Occupied when closer than ENTER,
- * free when farther than EXIT, hold the current state in the dead band. */
-#define OCC_ENTER_MM   900
-#define OCC_EXIT_MM    1100
-#define SAMPLE_MS      100          /* 10 Hz sensor loop */
+#define TOF_SAMPLE_MS  500
 
 /* ESP32-CAM pin map */
 #define CAM_PWDN   32
@@ -69,12 +69,6 @@
 #define CAM_PCLK   22
 
 static const char *TAG = "park-node";
-
-/* Shared occupancy state: written by sensor_task, read by the HTTP handler.
- * -1 = unknown (sensor not up), 0 = free, 1 = occupied. It's a single word, so
- * a plain volatile is safe on the ESP32 (an aligned 32-bit read/write is
- * atomic) — no mutex needed to protect one value. */
-static volatile int g_occupied = -1;
 
 /* ---------------- WiFi (station) ---------------- */
 static EventGroupHandle_t s_wifi_events;
@@ -175,16 +169,20 @@ static bool camera_init(void)
         .pin_vsync = CAM_VSYNC, .pin_href = CAM_HREF, .pin_pclk = CAM_PCLK,
         .xclk_freq_hz = 20000000,
         .ledc_timer = LEDC_TIMER_0, .ledc_channel = LEDC_CHANNEL_0,
-        .pixel_format = PIXFORMAT_JPEG, .frame_size = FRAMESIZE_VGA,
-        .jpeg_quality = 12, .fb_count = 1,
-        .fb_location = CAMERA_FB_IN_PSRAM, .grab_mode = CAMERA_GRAB_WHEN_EMPTY,
+        .pixel_format = PIXFORMAT_GRAYSCALE, .frame_size = FRAMESIZE_QVGA,
+        /* four buffers: being filled, waiting in the queue, in detection, and
+           in /snapshot. GRAB_LATEST keeps replacing the oldest unread frame, so
+           a frame is a few frames old at most, never hours. */
+        .fb_count = 4,
+        .fb_location = CAMERA_FB_IN_PSRAM, .grab_mode = CAMERA_GRAB_LATEST,
     };
     esp_err_t err = esp_camera_init(&config);
     if (err != ESP_OK) { ESP_LOGE(TAG, "camera init failed: 0x%x", err); return false; }
     return true;
 }
 
-/* ---------------- ToF distance sensor (VL53L1X) ---------------- */
+#if USE_TOF
+/* ---------------- ToF distance sensor (VL53L1X), desk exercise ---------------- */
 static vl53l1x_i2c_handle_t    g_i2c;
 static vl53l1x_handle_t        g_sensor;
 static vl53l1x_device_handle_t g_dev;
@@ -212,60 +210,77 @@ static bool tof_init(void)
     return true;
 }
 
-/* The detector loop: read distance, decide occupied/free with hysteresis,
- * publish the result into g_occupied for the HTTP handler to serve. */
-static void sensor_task(void *arg)
+static void tof_task(void *arg)
 {
-    bool occ = false;
     for (;;) {
-        uint16_t mm = vl53l1x_get_mm(&g_dev);   /* read+clear; sole bus user -> no lock */
-
-        /* mm == 0 means "no valid target" -> nothing parked -> FREE. */
-        if (!occ && mm > 0 && mm < OCC_ENTER_MM) {
-            occ = true;                          /* crossed the near threshold */
-        } else if (occ && (mm == 0 || mm > OCC_EXIT_MM)) {
-            occ = false;                         /* crossed the far threshold  */
-        }
-        /* else: inside the dead band -> hold current state (the hysteresis) */
-
-        g_occupied = occ ? 1 : 0;
-        vTaskDelay(pdMS_TO_TICKS(SAMPLE_MS));
+        ESP_LOGI(TAG, "ToF: %u mm", (unsigned)vl53l1x_get_mm(&g_dev));
+        vTaskDelay(pdMS_TO_TICKS(TOF_SAMPLE_MS));
     }
 }
+#endif
 
 /* ---------------- HTTP handlers ---------------- */
 static esp_err_t snapshot_handler(httpd_req_t *req)
 {
-    /* The driver has one buffer and refills it right after the last request, so
-       the waiting frame can be hours old. Drop it and take a new one. */
     camera_fb_t *fb = esp_camera_fb_get();
-    if (fb) {
-        esp_camera_fb_return(fb);
-        fb = esp_camera_fb_get();
-    }
     if (!fb) {
+        httpd_resp_send_500(req);
+        return ESP_FAIL;
+    }
+    uint8_t *jpg = NULL;
+    size_t len = 0;
+    bool ok = frame2jpg(fb, 80, &jpg, &len);   /* allocates jpg */
+    esp_camera_fb_return(fb);                  /* before the slow network send */
+    if (!ok) {
         httpd_resp_send_500(req);
         return ESP_FAIL;
     }
     httpd_resp_set_type(req, "image/jpeg");
     httpd_resp_set_hdr(req, "Content-Disposition", "inline; filename=spot.jpg");
-    esp_err_t res = httpd_resp_send(req, (const char *)fb->buf, fb->len);
-    esp_camera_fb_return(fb);
+    esp_err_t res = httpd_resp_send(req, (const char *)jpg, len);
+    free(jpg);
     return res;
 }
 
 static esp_err_t state_handler(httpd_req_t *req)
 {
-    const char *state = (g_occupied == 1) ? "OCCUPIED"
-                      : (g_occupied == 0) ? "FREE"
-                                          : "UNKNOWN";   /* sensor not up yet */
+    pipeline_status_t st;
+    pipeline_get_status(&st);
     httpd_resp_set_type(req, "text/plain");
-    return httpd_resp_send(req, state, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, spot_state_name(pipeline_overall(&st)), HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t stats_handler(httpd_req_t *req)
+{
+    pipeline_status_t st;
+    pipeline_get_status(&st);
+
+    char buf[768];
+    int n = snprintf(buf, sizeof buf,
+        "{\"age_ms\":%lld,\"dropped\":%u,\n"
+        " \"period_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
+        " \"work_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
+        " \"stack_free\":{\"capture\":%u,\"detect\":%u},\n \"spots\":[",
+        st.updated_us ? (long long)((esp_timer_get_time() - st.updated_us) / 1000) : -1LL,
+        (unsigned)st.dropped,
+        (unsigned)st.period.n, (long long)st.period.min_us,
+        (long long)timing_mean(&st.period), (long long)st.period.max_us,
+        (unsigned)st.work.n, (long long)st.work.min_us,
+        (long long)timing_mean(&st.work), (long long)st.work.max_us,
+        (unsigned)st.capture_stack_free, (unsigned)st.detect_stack_free);
+    for (int i = 0; i < NUM_SPOTS && n < (int)sizeof buf; i++) {
+        n += snprintf(buf + n, sizeof buf - n, "%s{\"state\":\"%s\",\"score\":%u}",
+                      i ? "," : "", spot_state_name(st.spot[i].state), st.spot[i].score);
+    }
+    if (n < (int)sizeof buf) snprintf(buf + n, sizeof buf - n, "]}\n");
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, HTTPD_RESP_USE_STRLEN);
 }
 
 static httpd_handle_t start_webserver(void)
 {
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
+    config.stack_size = 8192;       /* /snapshot runs a JPEG encoder on this stack */
     httpd_handle_t server = NULL;
     if (httpd_start(&server, &config) != ESP_OK) {
         ESP_LOGE(TAG, "httpd start failed");
@@ -274,8 +289,10 @@ static httpd_handle_t start_webserver(void)
     httpd_uri_t snap = { .uri = "/snapshot", .method = HTTP_GET, .handler = snapshot_handler };
     httpd_uri_t st   = { .uri = "/state",    .method = HTTP_GET, .handler = state_handler };
     httpd_register_uri_handler(server, &snap);
+    httpd_uri_t stats = { .uri = "/stats", .method = HTTP_GET, .handler = stats_handler };
     httpd_register_uri_handler(server, &st);
-    ESP_LOGI(TAG, "HTTP server up: /snapshot  /state");
+    httpd_register_uri_handler(server, &stats);
+    ESP_LOGI(TAG, "HTTP server up: /snapshot  /state  /stats");
     return server;
 }
 
@@ -291,16 +308,15 @@ void app_main(void)
 
     if (!camera_init()) return;
 
-    /* If the ToF fails to come up we keep going — the camera + HTTP are still
-       useful, and /state simply reports UNKNOWN until the sensor is fixed. */
-    bool tof_ok = tof_init();
-    if (!tof_ok) ESP_LOGW(TAG, "no ToF; /state will report UNKNOWN");
+    /* Detection starts before WiFi: it needs no network, so a dead router must
+       not stop it. */
+    if (!pipeline_start()) return;
 
-    wifi_init_sta();
+#if USE_TOF
+    if (tof_init()) xTaskCreate(tof_task, "tof", 4096, NULL, 3, NULL);
+#endif
+
+    wifi_init_sta();        /* blocks until the first connection */
     start_webserver();
-
-    if (tof_ok) {
-        xTaskCreatePinnedToCore(sensor_task, "sensor", 4096, NULL, 6, NULL, 1);
-    }
     ESP_LOGI(TAG, "ready");
 }
