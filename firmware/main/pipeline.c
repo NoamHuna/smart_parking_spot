@@ -18,11 +18,11 @@
 
 static const char *TAG = "pipeline";
 
-/* Where the spots are in the 320x240 frame. Placeholders from a phone photo:
- * replace them with coordinates from a /snapshot taken by the board. */
+/* Where the spots are in the 320x240 frame, read off a /snapshot taken from the
+ * window on 2026-12-27. If the board moves, take a new one and update these. */
 static const spot_roi_t ROI[NUM_SPOTS] = {
-    { .x0 =  55, .y0 = 73, .x1 = 137, .y1 = 110 },
-    { .x0 = 151, .y0 = 73, .x1 = 242, .y1 = 110 },
+    { .x0 =  16, .y0 = 112, .x1 = 128, .y1 = 170 },   /* left */
+    { .x0 = 140, .y0 = 106, .x1 = 252, .y1 = 164 },   /* right */
 };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
