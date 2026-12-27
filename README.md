@@ -34,6 +34,28 @@ Two machines, one tiny HTTP contract:
 The real-time detection runs **locally on the ESP32** (no network needed); the
 Pi/Claude layer is only consulted on demand.
 
+## Firmware: on-board detection (in progress)
+
+The board now decides by itself, from the camera only:
+
+```
+capture_task --queue of frames--> detect_task --mutex--> HTTP server
+```
+
+- `firmware/main/pipeline.c`: the two FreeRTOS tasks. TODO 3, 4, 5.
+- `firmware/main/spot_detect.c`: the edge score and the decision. TODO 1, 2.
+- `GET /stats`: scores, loop timing and free stack, as JSON.
+
+Until the TODOs are done, `/state` answers `UNKNOWN`. The maths can be tested on a laptop:
+
+```bash
+cd firmware
+cc -Wall -Wextra -Imain test/test_spot_detect.c main/spot_detect.c -o /tmp/spot_test && /tmp/spot_test
+```
+
+The VL53L1X distance sensor described above is off by default (`USE_TOF` in
+`parking_node.c`): it cannot reach the street.
+
 ## Layout
 
 ```
