@@ -18,13 +18,14 @@
 
 static const char *TAG = "pipeline";
 
-/* Where the spots are in the 320x240 frame, read off a /snapshot taken from the
- * window on 2026-12-27. If the board moves, take a new one and update these. */
+/* Where the spots are in the 320x240 frame, read off an /aim picture taken from the
+ * window in the evening of 2026-12-27. They start below the driving lane and stop above
+ * the white kerb line. If the board moves, take a new picture and update these. */
 static const spot_roi_t ROI[NUM_SPOTS] = {
-    { .x0 =   0, .y0 = 104, .x1 =  26, .y1 = 156 },   /* 1: left edge, only the end of the car shows */
-    { .x0 =  30, .y0 = 100, .x1 = 142, .y1 = 158 },   /* 2 */
-    { .x0 = 153, .y0 =  98, .x1 = 267, .y1 = 158 },   /* 3 */
-    { .x0 = 270, .y0 = 102, .x1 = 320, .y1 = 134 },   /* 4: the bush hides the rest */
+    { .x0 =   0, .y0 = 136, .x1 =  38, .y1 = 180 },   /* 1: left edge, only the end of the car shows */
+    { .x0 =  48, .y0 = 130, .x1 = 150, .y1 = 180 },   /* 2 */
+    { .x0 = 172, .y0 = 126, .x1 = 262, .y1 = 178 },   /* 3 */
+    { .x0 = 300, .y0 = 138, .x1 = 320, .y1 = 170 },   /* 4: weak, only a corner of the car shows */
 };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
