@@ -19,6 +19,8 @@
 /* Everything the HTTP side may read. Always copied as a whole. */
 typedef struct {
     spot_t   spot[NUM_SPOTS];
+    uint8_t  light;              /* mean brightness of the last frame, 0-255 */
+    light_t  mode;               /* which rule was used: day, night or too dark */
     int64_t  updated_us;         /* esp_timer time of the last result, 0 = never */
     timing_t period;             /* time between two capture_task wake-ups */
     timing_t work;               /* time detect_task spends on one frame */
@@ -29,6 +31,9 @@ typedef struct {
 
 bool pipeline_start(void);
 void pipeline_get_status(pipeline_status_t *out);
+
+/* Draws the spot rectangles into a frame that the caller owns. */
+void pipeline_draw_spots(uint8_t *gray, uint16_t width);
 
 /* FREE if any spot is free, OCCUPIED if all are, otherwise UNKNOWN. */
 spot_state_t pipeline_overall(const pipeline_status_t *s);

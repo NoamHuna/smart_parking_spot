@@ -1,28 +1,49 @@
 #include "spot_detect.h"
 #include <stdlib.h>
 
-uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi)
+uint8_t frame_light(const uint8_t *gray, uint32_t len)
+{
+    /* A sample is enough. 13 does not divide the width, so it is not a column. */
+    uint32_t sum = 0, count = 0;
+    for (uint32_t i = 0; i < len; i += 13) { sum += gray[i]; count++; }
+    return count ? (uint8_t)(sum / count) : 0;
+}
+
+light_t light_mode(uint8_t light)
+{
+    return light < BLIND_BELOW ? LIGHT_BLIND : light < NIGHT_BELOW ? LIGHT_NIGHT : LIGHT_DAY;
+}
+
+uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode)
 {
     /* 255 * 2 * 320 * 240 = 39M, and 391M after * 10: fits in 32 bits */
-    uint32_t sum = 0, count = 0;
+    uint32_t diff = 0, light = 0, count = 0;
     for (uint16_t y = roi.y0; y + 1 < roi.y1; y++) {
         const uint8_t *row = &gray[(uint32_t)y * width];
         for (uint16_t x = roi.x0; x + 1 < roi.x1; x++) {
-            sum += abs(row[x + 1] - row[x]) + abs(row[x + width] - row[x]);
+            diff += abs(row[x + 1] - row[x]) + abs(row[x + width] - row[x]);
+            light += row[x];
             count++;
         }
     }
-    return count ? (uint16_t)(sum * 10 / count) : 0;
+    if (mode == LIGHT_DAY) return count ? (uint16_t)(diff * 10 / count) : 0;
+
+    uint64_t relative = light ? (uint64_t)diff * 1000 / light : 0;
+    return relative > UINT16_MAX ? UINT16_MAX : (uint16_t)relative;
 }
 
-void spot_update(spot_t *spot, uint16_t score)
+void spot_update(spot_t *spot, uint16_t score, light_t mode)
 {
     spot->score = score;
 
-    spot_state_t seen = score >= SPOT_OCCUPIED_MIN ? SPOT_OCCUPIED
-                      : score <= SPOT_FREE_MAX     ? SPOT_FREE
-                                                   : SPOT_UNKNOWN;
-    if (seen == SPOT_UNKNOWN || seen == spot->state) {   /* dead band, or no change */
+    uint16_t occupied_min = mode == LIGHT_DAY ? SPOT_OCCUPIED_MIN : NIGHT_OCCUPIED_MIN;
+    uint16_t free_max     = mode == LIGHT_DAY ? SPOT_FREE_MAX     : NIGHT_FREE_MAX;
+
+    spot_state_t seen = mode == LIGHT_BLIND   ? SPOT_UNKNOWN
+                      : score >= occupied_min ? SPOT_OCCUPIED
+                      : score <= free_max     ? SPOT_FREE
+                                              : spot->state;   /* dead band: keep */
+    if (seen == spot->state) {
         spot->streak = 0;
         return;
     }
@@ -39,4 +60,9 @@ void spot_update(spot_t *spot, uint16_t score)
 const char *spot_state_name(spot_state_t s)
 {
     return s == SPOT_FREE ? "FREE" : s == SPOT_OCCUPIED ? "OCCUPIED" : "UNKNOWN";
+}
+
+const char *light_name(light_t m)
+{
+    return m == LIGHT_DAY ? "day" : m == LIGHT_NIGHT ? "night" : "blind";
 }

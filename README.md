@@ -47,7 +47,12 @@ capture_task --queue of frames--> detect_task --mutex--> HTTP server
 - `firmware/main/bot.c`: answers on Telegram, straight from the board (needs
   `TELEGRAM_*` in `wifi_secrets.h`). It uses the same bot as `server/bot.py`, so
   run only one of the two.
-- `GET /stats`: scores, loop timing and free stack, as JSON.
+- At night (`NIGHT_BELOW` in `spot_detect.h`) the score is divided by the brightness
+  of the spot, because edges fade with the light. The switch comes from the picture
+  itself, not from a clock. In a nearly black picture the answer is `UNKNOWN`.
+- `GET /aim`: the picture with the spot rectangles drawn. If the board moved, turn
+  it until each car fills its rectangle.
+- `GET /stats`: scores, brightness, loop timing and free stack, as JSON.
 
 The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
 come from `/snapshot` pictures taken from the window. The coordinates fit that camera

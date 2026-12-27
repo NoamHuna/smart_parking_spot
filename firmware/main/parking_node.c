@@ -2,6 +2,7 @@
  * Parking node — ESP32-CAM: camera + on-board detection + WiFi + HTTP server.
  *
  *    GET /snapshot  -> a JPEG of what the detector sees (320x240, gray)
+ *    GET /aim       -> the same, with the spot rectangles drawn, to aim the camera
  *    GET /state     -> "FREE" / "OCCUPIED" / "UNKNOWN"
  *    GET /stats     -> scores, timing and stack numbers, as JSON
  *
@@ -222,6 +223,7 @@ static void tof_task(void *arg)
 #endif
 
 /* ---------------- HTTP handlers ---------------- */
+/* Also serves /aim, where user_ctx is not NULL. */
 static esp_err_t snapshot_handler(httpd_req_t *req)
 {
     camera_fb_t *fb = esp_camera_fb_get();
@@ -229,6 +231,7 @@ static esp_err_t snapshot_handler(httpd_req_t *req)
         httpd_resp_send_500(req);
         return ESP_FAIL;
     }
+    if (req->user_ctx) pipeline_draw_spots(fb->buf, fb->width);
     uint8_t *jpg = NULL;
     size_t len = 0;
     bool ok = frame2jpg(fb, 80, &jpg, &len);   /* allocates jpg */
@@ -259,12 +262,12 @@ static esp_err_t stats_handler(httpd_req_t *req)
 
     char buf[768];
     int n = snprintf(buf, sizeof buf,
-        "{\"age_ms\":%lld,\"dropped\":%u,\n"
+        "{\"age_ms\":%lld,\"dropped\":%u,\"light\":%u,\"mode\":\"%s\",\n"
         " \"period_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
         " \"work_us\":{\"n\":%u,\"min\":%lld,\"mean\":%lld,\"max\":%lld},\n"
         " \"stack_free\":{\"capture\":%u,\"detect\":%u},\n \"spots\":[",
         st.updated_us ? (long long)((esp_timer_get_time() - st.updated_us) / 1000) : -1LL,
-        (unsigned)st.dropped,
+        (unsigned)st.dropped, (unsigned)st.light, light_name(st.mode),
         (unsigned)st.period.n, (long long)st.period.min_us,
         (long long)timing_mean(&st.period), (long long)st.period.max_us,
         (unsigned)st.work.n, (long long)st.work.min_us,
@@ -291,10 +294,13 @@ static httpd_handle_t start_webserver(void)
     httpd_uri_t snap = { .uri = "/snapshot", .method = HTTP_GET, .handler = snapshot_handler };
     httpd_uri_t st   = { .uri = "/state",    .method = HTTP_GET, .handler = state_handler };
     httpd_register_uri_handler(server, &snap);
+    httpd_uri_t aim = { .uri = "/aim", .method = HTTP_GET, .handler = snapshot_handler,
+                        .user_ctx = (void *)1 };
+    httpd_register_uri_handler(server, &aim);
     httpd_uri_t stats = { .uri = "/stats", .method = HTTP_GET, .handler = stats_handler };
     httpd_register_uri_handler(server, &st);
     httpd_register_uri_handler(server, &stats);
-    ESP_LOGI(TAG, "HTTP server up: /snapshot  /state  /stats");
+    ESP_LOGI(TAG, "HTTP server up: /snapshot  /aim  /state  /stats");
     return server;
 }
 
