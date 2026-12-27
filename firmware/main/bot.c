@@ -16,34 +16,36 @@
 
 static const char *TAG = "bot";
 
+/* One line for each spot, left to right: "Spot 3: probably taken". */
 static void compose_answer(char *out, size_t size)
 {
     pipeline_status_t st;
     pipeline_get_status(&st);
 
-    switch (pipeline_overall(&st)) {
-    case SPOT_FREE: {
-        int n = snprintf(out, size, "Free spots:");
-        for (int i = 0; i < NUM_SPOTS; i++) {
-            if (st.spot[i].state == SPOT_FREE) {
-                n += snprintf(out + n, size - n, " %d", i + 1);
-            }
-        }
-        break;
+    if (!pipeline_is_fresh(&st)) {
+        snprintf(out, size, "I don't know right now");
+        return;
     }
-    case SPOT_OCCUPIED:
-        snprintf(out, size, "All spots are taken");
-        break;
-    default:                                /* SPOT_UNKNOWN */
-        snprintf(out, size, st.mode == LIGHT_BLIND ? "Too dark to tell" : "I don't know right now");
-        break;
+    if (st.mode == LIGHT_BLIND) {
+        snprintf(out, size, "Too dark to tell");
+        return;
+    }
+
+    size_t n = 0;
+    for (int i = 0; i < NUM_SPOTS && n < size; i++) {
+        const char *state = st.spot[i].state == SPOT_FREE     ? "free"
+                          : st.spot[i].state == SPOT_OCCUPIED ? "taken"
+                                                              : "not sure";
+        bool likely = st.spot[i].state != SPOT_UNKNOWN && !spot_is_sure(&st.spot[i], st.mode);
+        n += snprintf(out + n, size - n, "%sSpot %d: %s%s",
+                      i ? "\n" : "", i + 1, likely ? "probably " : "", state);
     }
 }
 
 /* Not on the watchdog: it may rightly sleep for 25 s inside one call. */
 static void bot_task(void *arg)
 {
-    char text[128];
+    char text[160];
     for (;;) {
         switch (telegram_wait_message()) {
         case TG_MESSAGE:

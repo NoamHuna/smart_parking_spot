@@ -13,6 +13,7 @@
  * look like smooth asphalt. The night score is therefore relative: the same
  * difference, divided by the brightness of the spot itself.
  */
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef enum { SPOT_UNKNOWN = 0, SPOT_FREE, SPOT_OCCUPIED } spot_state_t;
@@ -53,5 +54,11 @@ uint8_t  frame_light(const uint8_t *gray, uint32_t len);
 light_t  light_mode(uint8_t light);
 uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode);
 void     spot_update(spot_t *spot, uint16_t score, light_t mode);
+
+/* True if the latest score is at least SURE_MARGIN percent past the limit of the
+ * published state. False close to the limit, and while a change is being decided. */
+#define SURE_MARGIN  10
+bool     spot_is_sure(const spot_t *spot, light_t mode);
+
 const char *spot_state_name(spot_state_t s);
 const char *light_name(light_t m);
