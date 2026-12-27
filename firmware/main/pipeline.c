@@ -6,12 +6,15 @@
 #include "freertos/semphr.h"
 #include "esp_camera.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 
 /* 1: wake on a fixed schedule. 0: sleep CAPTURE_MS after the work, which drifts.
- * Flash both and compare period_us in /stats. */
-#define FIXED_RATE 1
+ * The real work is shorter than one 10 ms tick, so the drift only shows when
+ * EXTRA_WORK_MS adds some. Compare period_us in /stats. See firmware/EXPERIMENTS.md */
+#define FIXED_RATE     1
+#define EXTRA_WORK_MS  0
 
 static const char *TAG = "pipeline";
 
@@ -56,6 +59,10 @@ static void capture_task(void *arg)
             s_status.dropped++;
             xSemaphoreGive(s_lock);
         }
+
+#if EXTRA_WORK_MS
+        esp_rom_delay_us(EXTRA_WORK_MS * 1000);             /* busy, like real work */
+#endif
 
 #if FIXED_RATE
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(CAPTURE_MS));  /* counts from the last wake-up */
