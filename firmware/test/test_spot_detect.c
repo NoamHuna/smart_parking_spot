@@ -1,7 +1,6 @@
 /*
  * Runs on a laptop, no board needed. From firmware/:
  *   cc -Wall -Wextra -Imain test/test_spot_detect.c main/spot_detect.c -o /tmp/spot_test && /tmp/spot_test
- * Fails until TODO 1 and TODO 2 in main/spot_detect.c are done.
  */
 #include <stdio.h>
 #include <string.h>

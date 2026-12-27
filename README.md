@@ -34,7 +34,7 @@ Two machines, one tiny HTTP contract:
 The real-time detection runs **locally on the ESP32** (no network needed); the
 Pi/Claude layer is only consulted on demand.
 
-## Firmware: on-board detection (in progress)
+## Firmware: on-board detection
 
 The board now decides by itself, from the camera only:
 
@@ -42,11 +42,13 @@ The board now decides by itself, from the camera only:
 capture_task --queue of frames--> detect_task --mutex--> HTTP server
 ```
 
-- `firmware/main/pipeline.c`: the two FreeRTOS tasks. TODO 3, 4, 5.
-- `firmware/main/spot_detect.c`: the edge score and the decision. TODO 1, 2.
+- `firmware/main/pipeline.c`: the two FreeRTOS tasks.
+- `firmware/main/spot_detect.c`: the edge score and the decision.
 - `GET /stats`: scores, loop timing and free stack, as JSON.
 
-Until the TODOs are done, `/state` answers `UNKNOWN`. The maths can be tested on a laptop:
+The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
+come from one phone photo and must be tuned on `/snapshot` pictures. The maths can
+be tested on a laptop:
 
 ```bash
 cd firmware

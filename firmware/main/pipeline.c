@@ -1,4 +1,5 @@
 #include "pipeline.h"
+#include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -7,6 +8,10 @@
 #include "esp_log.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
+
+/* 1: wake on a fixed schedule. 0: sleep CAPTURE_MS after the work, which drifts.
+ * Flash both and compare period_us in /stats. */
+#define FIXED_RATE 1
 
 static const char *TAG = "pipeline";
 
@@ -25,6 +30,9 @@ static pipeline_status_t s_status;
 static void capture_task(void *arg)
 {
     int64_t last_us = 0;
+#if FIXED_RATE
+    TickType_t wake = xTaskGetTickCount();
+#endif
     esp_task_wdt_add(NULL);
 
     for (;;) {
@@ -38,17 +46,22 @@ static void capture_task(void *arg)
         xSemaphoreGive(s_lock);
         last_us = now_us;
 
-        /* TODO 3: hand one frame to detect_task.
-         *
-         *  - esp_camera_fb_get() returns NULL on failure
-         *  - put the POINTER in s_frames, without waiting
-         *  - if the queue is full, who owns the frame now? Give it back, and
-         *    count it in s_status.dropped (under the lock) */
+        /* Pass the pointer, not the pixels. On success detect_task owns the frame. */
+        camera_fb_t *fb = esp_camera_fb_get();
+        if (!fb) {
+            ESP_LOGW(TAG, "no frame");
+        } else if (xQueueSend(s_frames, &fb, 0) != pdTRUE) {
+            esp_camera_fb_return(fb);      /* still ours: nobody else will */
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_status.dropped++;
+            xSemaphoreGive(s_lock);
+        }
 
-        /* TODO 5: this drifts, because the work above is added to every
-         * period. Record /stats first, then switch to vTaskDelayUntil() and
-         * compare. */
-        vTaskDelay(pdMS_TO_TICKS(CAPTURE_MS));
+#if FIXED_RATE
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(CAPTURE_MS));  /* counts from the last wake-up */
+#else
+        vTaskDelay(pdMS_TO_TICKS(CAPTURE_MS));              /* counts from now */
+#endif
     }
 }
 
@@ -69,17 +82,16 @@ static void detect_task(void *arg)
         }
         int64_t start_us = esp_timer_get_time();
 
-        /* TODO 4: score every spot, then publish.
-         *
-         *  - for each ROI: spot_score(fb->buf, fb->width, ROI[i]), spot_update()
-         *  - give the frame back as soon as the pixels are no longer needed
-         *  - copy spot[] and updated_us into s_status under s_lock. Keep the
-         *    slow work outside the lock: who would wait for it? */
-        (void)spot; (void)ROI;      /* remove this line once they are used */
-        esp_camera_fb_return(fb);
+        for (int i = 0; i < NUM_SPOTS; i++) {
+            spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i]));
+        }
+        esp_camera_fb_return(fb);     /* pixels no longer needed */
 
         int64_t work_us = esp_timer_get_time() - start_us;
+        /* publish: only a short copy happens under the lock */
         xSemaphoreTake(s_lock, portMAX_DELAY);
+        memcpy(s_status.spot, spot, sizeof spot);
+        s_status.updated_us = esp_timer_get_time();
         timing_add(&s_status.work, work_us);
         s_status.detect_stack_free = uxTaskGetStackHighWaterMark(NULL);
         xSemaphoreGive(s_lock);
