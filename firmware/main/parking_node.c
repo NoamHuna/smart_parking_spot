@@ -274,8 +274,9 @@ static esp_err_t stats_handler(httpd_req_t *req)
         (long long)timing_mean(&st.work), (long long)st.work.max_us,
         (unsigned)st.capture_stack_free, (unsigned)st.detect_stack_free);
     for (int i = 0; i < NUM_SPOTS && n < (int)sizeof buf; i++) {
-        n += snprintf(buf + n, sizeof buf - n, "%s{\"state\":\"%s\",\"score\":%u}",
-                      i ? "," : "", spot_state_name(st.spot[i].state), st.spot[i].score);
+        n += snprintf(buf + n, sizeof buf - n, "%s{\"state\":\"%s\",\"score\":%u,\"gap\":%u}",
+                      i ? "," : "", spot_state_name(st.spot[i].state), st.spot[i].score,
+                      st.spot[i].gap);
     }
     if (n < (int)sizeof buf) snprintf(buf + n, sizeof buf - n, "]}\n");
     httpd_resp_set_type(req, "application/json");

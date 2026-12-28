@@ -96,6 +96,8 @@ static void detect_task(void *arg)
         light_t mode = light_mode(light);
         for (int i = 0; i < NUM_SPOTS; i++) {
             spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i], mode), mode);
+            spot_update_gap(&spot[i], spot[i].state == SPOT_FREE
+                                      ? spot_gap(fb->buf, fb->width, ROI[i], mode) : 0);
         }
         esp_camera_fb_return(fb);     /* pixels no longer needed */
 

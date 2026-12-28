@@ -16,7 +16,8 @@
 
 static const char *TAG = "bot";
 
-/* One line for each spot, left to right: "Spot 3: probably taken". */
+/* One line for each spot, left to right: "Spot 3: probably taken", or "free, but tight"
+ * when a neighbour leaves too little room to park. */
 static void compose_answer(char *out, size_t size)
 {
     pipeline_status_t st;
@@ -37,8 +38,9 @@ static void compose_answer(char *out, size_t size)
                           : st.spot[i].state == SPOT_OCCUPIED ? "taken"
                                                               : "not sure";
         bool likely = st.spot[i].state != SPOT_UNKNOWN && !spot_is_sure(&st.spot[i], st.mode);
-        n += snprintf(out + n, size - n, "%sSpot %d: %s%s",
-                      i ? "\n" : "", i + 1, likely ? "probably " : "", state);
+        n += snprintf(out + n, size - n, "%sSpot %d: %s%s%s",
+                      i ? "\n" : "", i + 1, likely ? "probably " : "", state,
+                      spot_is_tight(&st.spot[i]) ? ", but tight" : "");
     }
 }
 

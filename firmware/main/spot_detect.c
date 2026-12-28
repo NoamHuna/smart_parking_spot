@@ -75,6 +75,37 @@ bool spot_is_sure(const spot_t *spot, light_t mode)
     return false;
 }
 
+/* Is there a car in this 5 pixel wide slice of the kerb lane? */
+static bool slice_is_busy(const uint8_t *gray, uint16_t width, spot_roi_t roi, int x, light_t mode)
+{
+    spot_roi_t slice = { (uint16_t)x, roi.y0, (uint16_t)(x + 6), roi.y1 };
+    return spot_score(gray, width, slice, mode) >=
+           (mode == LIGHT_DAY ? SPOT_OCCUPIED_MIN : NIGHT_OCCUPIED_MIN);
+}
+
+uint16_t spot_gap(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode)
+{
+    if (mode == LIGHT_BLIND) return 0;
+
+    int left = (roi.x0 + roi.x1) / 2, right = left;
+    while (!slice_is_busy(gray, width, roi, left, mode))  if (--left < 0) return 0;
+    while (!slice_is_busy(gray, width, roi, right, mode)) if (++right + 6 > width) return 0;
+    /* a slice turns busy when about half of it touches the car */
+    return right > left ? (uint16_t)(right - left) : 0;
+}
+
+void spot_update_gap(spot_t *spot, uint16_t gap)
+{
+    spot->gap = gap;
+    if (gap == 0 || gap >= GAP_MIN) spot->tight = 0;
+    else if (spot->tight < SPOT_STREAK) spot->tight++;
+}
+
+bool spot_is_tight(const spot_t *spot)
+{
+    return spot->state == SPOT_FREE && spot->tight >= SPOT_STREAK;
+}
+
 const char *spot_state_name(spot_state_t s)
 {
     return s == SPOT_FREE ? "FREE" : s == SPOT_OCCUPIED ? "OCCUPIED" : "UNKNOWN";

@@ -26,6 +26,8 @@ typedef struct {
     spot_state_t candidate;   /* what the latest samples suggest */
     uint8_t      streak;      /* how many samples in a row suggested it */
     uint16_t     score;       /* latest score, for tuning */
+    uint16_t     gap;         /* free length along the kerb in pixels, 0 = not measured */
+    uint8_t      tight;       /* how many samples in a row the gap was too short */
 } spot_t;
 
 /* Day scores are the higher of two numbers: the mean difference in tenths (150 means
@@ -60,6 +62,18 @@ void     spot_update(spot_t *spot, uint16_t score, light_t mode);
  * published state. False close to the limit, and while a change is being decided. */
 #define SURE_MARGIN  10
 bool     spot_is_sure(const spot_t *spot, light_t mode);
+
+/* The free length along the kerb around the middle of an empty spot, in pixels: how far
+ * it is to the nearest car on each side. 0 if the picture ends first, because then the
+ * length is not known. */
+uint16_t spot_gap(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode);
+
+/* A free spot can still be too short to park in, when a neighbour sticks into it. From
+ * two window pictures: a gap of 95 was too short, and with better parked neighbours it
+ * would be 114 to 132. A family car is about 111 pixels long. */
+#define GAP_MIN  105
+void     spot_update_gap(spot_t *spot, uint16_t gap);
+bool     spot_is_tight(const spot_t *spot);
 
 const char *spot_state_name(spot_state_t s);
 const char *light_name(light_t m);

@@ -52,7 +52,7 @@ capture_task --queue of frames--> detect_task --mutex--> HTTP server
   itself, not from a clock. In a nearly black picture the answer is `UNKNOWN`.
 - `GET /aim`: the picture with the spot rectangles drawn. If the board moved, turn
   it until each car fills its rectangle.
-- `GET /stats`: scores, brightness, loop timing and free stack, as JSON.
+- `GET /stats`: scores, free gap in pixels, brightness, loop timing and free stack, as JSON.
 
 The spot coordinates (`ROI` in `pipeline.c`) and the thresholds (`spot_detect.h`)
 come from `/snapshot` pictures taken from the window. The coordinates fit that camera
