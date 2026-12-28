@@ -28,10 +28,11 @@ typedef struct {
     uint16_t     score;       /* latest score, for tuning */
 } spot_t;
 
-/* Day scores are in tenths: 150 means a mean difference of 15.0.
- * From two board photos: parked cars scored 321 to 422, an empty spot 56, bare
- * road 55 to 211 (tree shadows are the high end). A spot-4-sized piece of a dark
- * car can be as low as 263, hence 250. */
+/* Day scores are the higher of two numbers: the mean difference in tenths (150 means
+ * 15.0), and the relative night score times 5/4. The first alone missed a dark car in
+ * the morning (186), the second alone nearly misses white cars.
+ * From three board photos: parked cars 368 to 505, empty spots 60 and 126, road with
+ * tree shadows 204, up to 263 in a bad place. */
 #define SPOT_OCCUPIED_MIN  250
 #define SPOT_FREE_MAX      220
 #define SPOT_STREAK        3      /* samples in a row before the state changes */

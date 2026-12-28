@@ -30,8 +30,8 @@ int main(void)
     memset(img, 90, sizeof img);
     check("flat asphalt scores 0", spot_score(img, W, roi, LIGHT_DAY), 0);
 
-    for (int i = 0; i < W * H; i++) img[i] = (i % W) * 2 % 256;
-    check("gentle ramp: 2.0 per pixel", spot_score(img, W, roi, LIGHT_DAY), 20);
+    for (int i = 0; i < W * H; i++) img[i] = (130 + (i % W) * 2) % 256;
+    check("gentle ramp on light asphalt: 2.0 per pixel", spot_score(img, W, roi, LIGHT_DAY), 20);
 
     for (int i = 0; i < W * H; i++) img[i] = ((i % W + i / W) & 1) ? 255 : 0;
     check("checkerboard, full frame: no overflow", spot_score(img, W, all, LIGHT_DAY), 5100);
@@ -79,6 +79,12 @@ int main(void)
     s.score = 211;
     check("day 211 (tree shadows) is only probably free", spot_is_sure(&s, LIGHT_DAY), 0);
     check("too dark is never sure", spot_is_sure(&s, LIGHT_BLIND), 0);
+
+    /* day: 40 grey levels between 4-pixel stripes, once dark and once light */
+    for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 45 : 5;
+    check("day: a dark car counts by its relative score", spot_score(img, W, roi, LIGHT_DAY) >= SPOT_OCCUPIED_MIN, 1);
+    for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 180 : 140;
+    check("day: the same stripes on light asphalt do not", spot_score(img, W, roi, LIGHT_DAY) <= SPOT_FREE_MAX, 1);
 
     /* the same picture at a quarter of the light */
     for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 200 : 80;

@@ -26,9 +26,15 @@ uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t
             count++;
         }
     }
-    if (mode == LIGHT_DAY) return count ? (uint16_t)(diff * 10 / count) : 0;
-
     uint64_t relative = light ? (uint64_t)diff * 1000 / light : 0;
+
+    if (mode == LIGHT_DAY) {
+        /* A white car has big differences, a dark car big relative ones: take the
+         * higher. 5/4 puts the relative limit, 200, on the day limit, 250. */
+        uint32_t plain = count ? diff * 10 / count : 0;
+        relative = relative * 5 / 4;
+        if (plain > relative) relative = plain;
+    }
     return relative > UINT16_MAX ? UINT16_MAX : (uint16_t)relative;
 }
 
