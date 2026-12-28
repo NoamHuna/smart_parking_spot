@@ -18,14 +18,14 @@
 
 static const char *TAG = "pipeline";
 
-/* Where the spots are in the 320x240 frame, read off an /aim picture taken from the
- * window in the evening of 2026-12-27. They start below the driving lane and stop above
- * the white kerb line. If the board moves, take a new picture and update these. */
+/* Where the spots are in the 320x240 frame, read off a /snapshot taken from the window
+ * in the morning of 2026-12-28. They start below the driving lane and stop above the
+ * white kerb line. If the board moves, take a new picture and update these. */
 static const spot_roi_t ROI[NUM_SPOTS] = {
-    { .x0 =   0, .y0 = 136, .x1 =  38, .y1 = 180 },   /* 1: left edge, only the end of the car shows */
-    { .x0 =  48, .y0 = 130, .x1 = 150, .y1 = 180 },   /* 2 */
-    { .x0 = 172, .y0 = 126, .x1 = 262, .y1 = 178 },   /* 3 */
-    { .x0 = 300, .y0 = 138, .x1 = 320, .y1 = 170 },   /* 4: right edge, only the nose of the car shows */
+    { .x0 =   0, .y0 = 140, .x1 =  36, .y1 = 186 },   /* 1: left edge, only the end of the car shows */
+    { .x0 =  46, .y0 = 136, .x1 = 148, .y1 = 186 },   /* 2 */
+    { .x0 = 160, .y0 = 134, .x1 = 242, .y1 = 184 },   /* 3: ends before the nose of the car in spot 4 */
+    { .x0 = 300, .y0 = 140, .x1 = 320, .y1 = 174 },   /* 4: right edge, only the front of the car shows */
 };
 
 static QueueHandle_t     s_frames;    /* holds camera_fb_t * */
@@ -96,6 +96,8 @@ static void detect_task(void *arg)
         light_t mode = light_mode(light);
         for (int i = 0; i < NUM_SPOTS; i++) {
             spot_update(&spot[i], spot_score(fb->buf, fb->width, ROI[i], mode), mode);
+            spot_update_gap(&spot[i], spot[i].state == SPOT_FREE
+                                      ? spot_gap(fb->buf, fb->width, ROI[i], mode) : 0);
         }
         esp_camera_fb_return(fb);     /* pixels no longer needed */
 

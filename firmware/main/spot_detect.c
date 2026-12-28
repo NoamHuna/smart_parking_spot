@@ -26,9 +26,15 @@ uint16_t spot_score(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t
             count++;
         }
     }
-    if (mode == LIGHT_DAY) return count ? (uint16_t)(diff * 10 / count) : 0;
-
     uint64_t relative = light ? (uint64_t)diff * 1000 / light : 0;
+
+    if (mode == LIGHT_DAY) {
+        /* A white car has big differences, a dark car big relative ones: take the
+         * higher. 5/4 puts the relative limit, 200, on the day limit, 250. */
+        uint32_t plain = count ? diff * 10 / count : 0;
+        relative = relative * 5 / 4;
+        if (plain > relative) relative = plain;
+    }
     return relative > UINT16_MAX ? UINT16_MAX : (uint16_t)relative;
 }
 
@@ -67,6 +73,37 @@ bool spot_is_sure(const spot_t *spot, light_t mode)
     if (spot->state == SPOT_OCCUPIED) return score * 100 >= occupied_min * (100 + SURE_MARGIN);
     if (spot->state == SPOT_FREE)     return score * 100 <= free_max * (100 - SURE_MARGIN);
     return false;
+}
+
+/* Is there a car in this 5 pixel wide slice of the kerb lane? */
+static bool slice_is_busy(const uint8_t *gray, uint16_t width, spot_roi_t roi, int x, light_t mode)
+{
+    spot_roi_t slice = { (uint16_t)x, roi.y0, (uint16_t)(x + 6), roi.y1 };
+    return spot_score(gray, width, slice, mode) >=
+           (mode == LIGHT_DAY ? SPOT_OCCUPIED_MIN : NIGHT_OCCUPIED_MIN);
+}
+
+uint16_t spot_gap(const uint8_t *gray, uint16_t width, spot_roi_t roi, light_t mode)
+{
+    if (mode == LIGHT_BLIND) return 0;
+
+    int left = (roi.x0 + roi.x1) / 2, right = left;
+    while (!slice_is_busy(gray, width, roi, left, mode))  if (--left < 0) return 0;
+    while (!slice_is_busy(gray, width, roi, right, mode)) if (++right + 6 > width) return 0;
+    /* a slice turns busy when about half of it touches the car */
+    return right > left ? (uint16_t)(right - left) : 0;
+}
+
+void spot_update_gap(spot_t *spot, uint16_t gap)
+{
+    spot->gap = gap;
+    if (gap == 0 || gap >= GAP_MIN) spot->tight = 0;
+    else if (spot->tight < SPOT_STREAK) spot->tight++;
+}
+
+bool spot_is_tight(const spot_t *spot)
+{
+    return spot->state == SPOT_FREE && spot->tight >= SPOT_STREAK;
 }
 
 const char *spot_state_name(spot_state_t s)

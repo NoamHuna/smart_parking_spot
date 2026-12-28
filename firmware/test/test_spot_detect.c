@@ -30,8 +30,8 @@ int main(void)
     memset(img, 90, sizeof img);
     check("flat asphalt scores 0", spot_score(img, W, roi, LIGHT_DAY), 0);
 
-    for (int i = 0; i < W * H; i++) img[i] = (i % W) * 2 % 256;
-    check("gentle ramp: 2.0 per pixel", spot_score(img, W, roi, LIGHT_DAY), 20);
+    for (int i = 0; i < W * H; i++) img[i] = (130 + (i % W) * 2) % 256;
+    check("gentle ramp on light asphalt: 2.0 per pixel", spot_score(img, W, roi, LIGHT_DAY), 20);
 
     for (int i = 0; i < W * H; i++) img[i] = ((i % W + i / W) & 1) ? 255 : 0;
     check("checkerboard, full frame: no overflow", spot_score(img, W, all, LIGHT_DAY), 5100);
@@ -80,6 +80,12 @@ int main(void)
     check("day 211 (tree shadows) is only probably free", spot_is_sure(&s, LIGHT_DAY), 0);
     check("too dark is never sure", spot_is_sure(&s, LIGHT_BLIND), 0);
 
+    /* day: 40 grey levels between 4-pixel stripes, once dark and once light */
+    for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 45 : 5;
+    check("day: a dark car counts by its relative score", spot_score(img, W, roi, LIGHT_DAY) >= SPOT_OCCUPIED_MIN, 1);
+    for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 180 : 140;
+    check("day: the same stripes on light asphalt do not", spot_score(img, W, roi, LIGHT_DAY) <= SPOT_FREE_MAX, 1);
+
     /* the same picture at a quarter of the light */
     for (int i = 0; i < W * H; i++) img[i] = ((i % W / 4) & 1) ? 200 : 80;
     long bright = spot_score(img, W, roi, LIGHT_NIGHT);
@@ -90,6 +96,26 @@ int main(void)
     check("light 14 is blind", light_mode(14), LIGHT_BLIND);
     check("light 37 is night", light_mode(37), LIGHT_NIGHT);
     check("light 125 is day", light_mode(125), LIGHT_DAY);
+
+    /* road with a striped car on each side: 100 free pixels between them */
+    const spot_roi_t mid = { 130, 100, 190, 140 };
+    memset(img, 150, sizeof img);
+    check("no car in view on either side: gap not known", spot_gap(img, W, mid, LIGHT_DAY), 0);
+    for (int i = 0; i < W * H; i++) {
+        int x = i % W;
+        if (x < 110 || x >= 210) img[i] = (x / 3 & 1) ? 220 : 40;
+    }
+    long gap = spot_gap(img, W, mid, LIGHT_DAY);
+    check("gap between two cars, within 6 pixels", gap >= 94 && gap <= 106, 1);
+    check("the car itself has no gap", spot_gap(img, W, (spot_roi_t){ 10, 100, 70, 140 }, LIGHT_DAY), 0);
+
+    s = (spot_t){ .state = SPOT_FREE };
+    for (int i = 0; i < SPOT_STREAK - 1; i++) spot_update_gap(&s, GAP_MIN - 1);
+    check("not tight before the streak", spot_is_tight(&s), 0);
+    spot_update_gap(&s, GAP_MIN - 1);
+    check("tight after the streak", spot_is_tight(&s), 1);
+    spot_update_gap(&s, GAP_MIN);
+    check("a long gap clears it", spot_is_tight(&s), 0);
 
     memset(img, 90, sizeof img);
     check("brightness of a flat frame", frame_light(img, sizeof img), 90);
